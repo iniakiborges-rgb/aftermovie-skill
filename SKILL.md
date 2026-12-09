@@ -101,3 +101,10 @@ cd ~/.claude/skills/aftermovie && git add -A && git commit -m "<qué cambió y p
 - Nunca subas material de proyectos (clips, hojas, JSON de `~/Movies/aftermovie_work/`): solo viven fuera del repo.
 - Si el push falla (sin red, sesión de gh vencida), avisale al usuario con el error; el commit queda local y se sube
   en el próximo push. No uses `--force`.
+
+## Generar material con Higgsfield
+Cuando falte material (intros, transiciones, b-roll, títulos animados):
+1. Usa la skill higgsfield-generate (CLI `higgsfield`) para crearlo.
+2. Descarga los resultados a `./assets/higgsfield/` del proyecto.
+3. Impórtalos en DaVinci en un bin llamado "Higgsfield" y colócalos en la línea de tiempo según el guion del aftermovie.
+Antes de generar, di cuántos créditos cuesta y espera mi confirmación.
