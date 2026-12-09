@@ -119,5 +119,5 @@ Reglas para estirar créditos:
 - Nunca generes sin mi "sí" explícito.
 - Agrupa las propuestas: como mucho unas pocas por edit, ordenadas por impacto.
 - Prefiere lo barato: imagen antes que vídeo, clips cortos (3–5 s), una sola variante primero, y animar o reencuadrar en DaVinci en vez de generar de nuevo.
-- Reutiliza lo ya generado en `./assets/higgsfield/` antes de crear algo nuevo.
-- Guarda todo lo generado en `./assets/higgsfield/` e impórtalo en DaVinci en el bin "Higgsfield".
+- Reutiliza lo ya generado en `~/Movies/aftermovie_work/<evento>/assets/higgsfield/` antes de crear algo nuevo.
+- Guarda todo lo generado en `~/Movies/aftermovie_work/<evento>/assets/higgsfield/` e impórtalo en DaVinci en el bin "Higgsfield".
