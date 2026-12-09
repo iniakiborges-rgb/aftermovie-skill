@@ -102,9 +102,22 @@ cd ~/.claude/skills/aftermovie && git add -A && git commit -m "<qué cambió y p
 - Si el push falla (sin red, sesión de gh vencida), avisale al usuario con el error; el commit queda local y se sube
   en el próximo push. No uses `--force`.
 
-## Generar material con Higgsfield
-Cuando falte material (intros, transiciones, b-roll, títulos animados):
-1. Usa la skill higgsfield-generate (CLI `higgsfield`) para crearlo.
-2. Descarga los resultados a `./assets/higgsfield/` del proyecto.
-3. Impórtalos en DaVinci en un bin llamado "Higgsfield" y colócalos en la línea de tiempo según el guion del aftermovie.
-Antes de generar, di cuántos créditos cuesta y espera mi confirmación.
+## Uso de Higgsfield (IA) — ahorrar créditos
+Higgsfield es un recurso de apoyo, no la base del edit. Prioridad SIEMPRE en este orden:
+1. Material grabado del evento (clips, audio, fotos del proyecto).
+2. Herramientas nativas de DaVinci, gratis: títulos y animaciones en Fusion, transiciones, speed ramps, zooms/reencuadres, estabilización, Magic Mask, etalonaje, efectos de Resolve FX, plantillas propias.
+3. Recursos gratuitos o que ya tengo (música, overlays, LUTs, plantillas).
+4. Solo si nada de lo anterior lo resuelve bien: Higgsfield.
+
+Sé proactivo: mientras trabajas, si detectas un hueco donde la IA aporte algo que no se consigue de otra forma (un plano que falta, un b-roll imposible de grabar, una intro especial, una imagen fija animada para cerrar), PROPÓNLO, pero no lo generes.
+Cada propuesta debe incluir:
+- Qué generarías y por qué no basta con el material o DaVinci.
+- Alternativa sin IA, si existe.
+- Coste estimado en créditos (usa la estimación de Higgsfield) y créditos que me quedan.
+
+Reglas para estirar créditos:
+- Nunca generes sin mi "sí" explícito.
+- Agrupa las propuestas: como mucho unas pocas por edit, ordenadas por impacto.
+- Prefiere lo barato: imagen antes que vídeo, clips cortos (3–5 s), una sola variante primero, y animar o reencuadrar en DaVinci en vez de generar de nuevo.
+- Reutiliza lo ya generado en `./assets/higgsfield/` antes de crear algo nuevo.
+- Guarda todo lo generado en `./assets/higgsfield/` e impórtalo en DaVinci en el bin "Higgsfield".
