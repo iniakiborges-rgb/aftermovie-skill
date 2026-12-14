@@ -1,6 +1,6 @@
 ---
 name: aftermovie
-description: Arma un aftermovie de fiesta/evento en DaVinci Resolve Studio con el estilo del editor (estilo.md) - filtra los clips por nitidez/exposición/movimiento, revisa hojas de contacto, crea bin "Filtrados" + timeline "Selects", busca el drop del tema y monta subida/hueco/drop con destellos, SFX y marcadores de zoom; al final aprende de las correcciones a mano y actualiza estilo.md. Usar con /aftermovie o cuando pidan un aftermovie/reel de evento en Resolve.
+description: Edita videos de cualquier carpeta y arma aftermovies en DaVinci Resolve Studio con el estilo del editor (estilo.md). Siempre que pidan editar, curar o armar un pre-corte en una carpeta, primero corre curar_video_gemini.py (Gemini puntúa cada toma, tipo de plano, color, tramo) → pre_corte_resolve.edl + 01_SELECCION_CLIPS + 04_SUBCLIPS_EDITS para Instagram Edits, y busca SFX con Earshot y recursos con Openverse. Para aftermovies completos: filtra clips, bin "Filtrados" + timeline "Selects", drop del tema, subida/hueco/drop con destellos, SFX y zooms; aprende de las correcciones a mano. Usar con /aftermovie o cuando pidan editar/pre-cortar video, un aftermovie o un reel de evento.
 ---
 
 # /aftermovie
@@ -8,6 +8,48 @@ description: Arma un aftermovie de fiesta/evento en DaVinci Resolve Studio con e
 Scripts en `~/.claude/skills/aftermovie/scripts/`. Estilo y parámetros en `~/.claude/skills/aftermovie/estilo.md`
 (leelo entero al empezar). Carpeta de trabajo: `~/Movies/aftermovie_work/<proyecto>/`.
 Correr siempre con `cd ~/.claude/skills/aftermovie/scripts && PYTHONIOENCODING=utf-8 python3 <script> --project <proyecto> ...`
+
+## Pre-corte automático con Gemini (SIEMPRE primero, en cualquier carpeta)
+Cada vez que pidan **editar, curar o armar un pre-corte** de video en una carpeta (aunque no sea un aftermovie y no
+haya Resolve abierto), antes de cualquier otra cosa:
+
+1. **Curar con Gemini** sobre el directorio actual (o el que digan), en segundo plano si hay muchos clips:
+   ```
+   cd "<carpeta>" && PYTHONIOENCODING=utf-8 python3 ~/.claude/skills/aftermovie/scripts/curar_video_gemini.py \
+       [--target <s>] [--min-score 6] [--max-clips N] [--fps 25]
+   ```
+   - Necesita `GEMINI_API_KEY` en el entorno (si falta, pedila: `! export GEMINI_API_KEY=...` o agregarla a `~/.zshrc`).
+     Sube 3 fotogramas de 768 px por clip a la API de Gemini (gemini-2.5-flash): es lo que el usuario pidió para este flujo.
+   - Por clip: puntaje 1-10, usable, tipo de plano, categoría, nota de color/exposición, `in_s` + `dur_s`, rol narrativo
+     (apertura → presentación → desarrollo → clímax → cierre), energía, rotación, SFX y búsquedas Openverse.
+   - Salidas (nunca borra ni mueve originales; si ya existen, crea `_v2`, `_v3`…):
+     - `00_ANALISIS_GEMINI/` → `curacion.json`, `curacion.csv`, `sfx_recursos.json`, `frames/`, `cache/` (re-ejecutar no
+       vuelve a gastar llamadas salvo `--force`).
+     - `01_SELECCION_CLIPS/` → enlaces duros numerados en orden narrativo (no ocupan espacio; en otro disco, copia).
+     - `pre_corte_resolve.edl` → CMX3600 ordenado narrativamente, con `FROM CLIP NAME` = nombres de `01_SELECCION_CLIPS`.
+     - `04_SUBCLIPS_EDITS/` → sub-clips `NN_<clip>_<plano>.mp4/.mov` con `ffmpeg -c copy` (sin recomprimir; el
+       inicio cae en el keyframe previo, puede adelantarse unos frames).
+   - Si `--target` (duración objetivo) recorta, apertura y cierre se conservan primero.
+2. **Revisar:** leé `curacion.csv` y mirá con Read los frames de las tomas dudosas (score 5-7) y de apertura/cierre.
+   Si Gemini se equivocó (rol, tramo, rotación), corregí `00_ANALISIS_GEMINI/cache/<id>.json` y volvé a correr el script
+   (usa la caché, genera `_v2`). Avisá las tomas con `rotacion` ≠ none y las notas de color relevantes.
+3. **SFX con Earshot** según `sfx_recursos.json` (`sfx_earshot` agrupado + `por_toma` con `inicio_en_pre_corte_s`):
+   primero la biblioteca propia (real-sfx), después earshot `sfx_list` → `sfx_render` (con `dur`/`apex` para el corte) o
+   `make` para lo que falte. Verificá los elegidos con earshot `describe`. Guardá en `<carpeta>/02_SFX/` con el número de
+   toma y el segundo en el nombre (ej. `03_t12.4_crowd-cheer.wav`). Nunca digas que los escuchaste.
+4. **Recursos extra con Openverse** (ambientes, foley, música) según `recursos_openverse`, con la skill openverse:
+   `python3 ~/.claude/skills/openverse/scripts/openverse.py search "<consulta>"` y
+   `get ID --out "<carpeta>/03_RECURSOS_OPENVERSE"` (deja `creditos.csv`). Reglas de licencia de esa skill: si no consta
+   que el video es personal, se trata como de cliente → nada NC/ND. Validá con earshot `describe`/`rank`.
+5. **Entregar listo para las dos salidas:**
+   - **DaVinci Resolve:** importar `01_SELECCION_CLIPS` al Media Pool (bin nuevo "Pre-corte") y después
+     File › Import › Timeline › `pre_corte_resolve.edl`. Si Resolve está abierto con scripting Local, hacelo por API
+     (`mp.AddSubFolder` + `mp.ImportMedia` + `mp.ImportTimelineFromFile(edl, {"timelineName": free_name(...)})`),
+     respetando las reglas fijas (nada existente se toca). Los SFX de `02_SFX` van a A2+ en el segundo indicado.
+   - **Instagram Edits:** pasar `04_SUBCLIPS_EDITS/` al teléfono (AirDrop) en el orden numerado.
+   - Resumen final: tomas por rol/plano, duración, descartes con motivo, SFX y recursos (con licencias), rutas.
+6. Si además es un **aftermovie** completo, seguir con las fases de abajo usando el análisis de Gemini como apoyo
+   para clasificar y elegir apertura/cierre (las hojas de contacto siguen siendo obligatorias).
 
 ## Reglas fijas
 - **No tocar nada existente** en el Media Pool ni en los timelines. Solo se crean bins y timelines nuevos; si el
