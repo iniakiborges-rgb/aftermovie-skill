@@ -117,7 +117,30 @@ def dj_sets(rows):
         cur.append(r); gap = 0; last = r
     if cur:
         sets.append(cur)
-    return [s for s in sets if s]
+    merged = []  # un set con <3 clips no alcanza para escalar plano: se une al vecino anterior
+    for st in sets:
+        if merged and (len(st) < 3 or len(merged[-1]) < 3):
+            merged[-1] += st
+        else:
+            merged.append(st)
+    return merged
+
+
+def by_scale(clips, n, reverse):
+    """Un clip por escala de plano primero (abierto→detalle o al revés), después completa con los mejores."""
+    pool = sorted(clips, key=lambda r: -r["score"])
+    pick, seen = [], set()
+    for r in pool:
+        sc = SCALE.get(r["tipo_plano"], 1)
+        if sc not in seen:
+            pick.append(r); seen.add(sc)
+    for r in pool:
+        if len(pick) >= n: break
+        if r not in pick: pick.append(r)
+    pick = pick[:n]
+    if len(pick) < 3:
+        pick = (pick * 3)[:3]
+    return sorted(pick, key=lambda r: SCALE.get(r["tipo_plano"], 1), reverse=reverse)
 
 
 def plan_blocks(n_shots, rows, drop_idx):
@@ -126,16 +149,14 @@ def plan_blocks(n_shots, rows, drop_idx):
     ent = sorted([r for r in rows if r["rol_narrativo"] == "apertura" or r["categoria"] in ("lugar", "marca", "general")
                   or (r["categoria"] == "publico" and SCALE.get(r["tipo_plano"], 1) == 0)],
                  key=lambda r: (-(r["rol_narrativo"] == "apertura"), -r["score"]))
-    blocks, k, pk, flip = [("entrada", ent[:3])], 0, 0, False
+    ent = sorted(ent[:3], key=lambda r: SCALE.get(r["tipo_plano"], 1))  # la entrada abre en plano abierto
+    blocks, k, pk, flip = [("entrada", ent)], 0, 0, False
     used_pub = set(id(r) for r in ent[:3])
     while sum(len(b[1]) for b in blocks) < n_shots:
         if dj:
             s = dj[k % len(dj)]; k += 1
-            s = sorted(s, key=lambda r: -r["score"])[:6]
             # 3-4 planos con escala creciente (abierto→detalle) o decreciente, alternando por bloque
-            s = sorted(s, key=lambda r: SCALE.get(r["tipo_plano"], 1), reverse=flip)[:4]
-            if len(s) < 3:  # mismo clip, otro momento, para completar la escala
-                s = (s * 3)[:3]
+            s = by_scale(s, 4 if len(s) >= 4 else 3, flip)
             flip = not flip
             blocks.append((f"DJ set {(k - 1) % len(dj) + 1}", s))
         nb = 4 if sum(len(b[1]) for b in blocks) >= drop_idx else 3
@@ -146,6 +167,12 @@ def plan_blocks(n_shots, rows, drop_idx):
             used_pub = set()
         blocks.append(("público", pb))
     seq = [(name, r) for name, rs in blocks for r in rs][:n_shots]
+    # un bloque final de <3 tomas no es bloque: esas tomas pasan a público y extienden el bloque anterior
+    tail = len(seq) - next(i for i in range(len(seq) - 1, -1, -1) if i == 0 or seq[i - 1][0] != seq[-1][0])
+    if 0 < tail < 3 and len(seq) > tail:
+        pool = [r for r in pub if r not in [x for _, x in seq[-12:]]] or pub
+        name = seq[-tail - 1][0] if seq[-tail - 1][0] == "público" else "público"
+        seq = seq[:-tail] + [(name, r) for r in pool[:tail]]
     return seq
 
 
