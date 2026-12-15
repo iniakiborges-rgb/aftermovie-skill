@@ -159,7 +159,7 @@ def gemini(model, key, prompt, jpgs, tries=5):
                                   for _, p in jpgs]
     body = json.dumps({"contents": [{"role": "user", "parts": parts}],
                        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json",
-                                            "responseSchema": SCHEMA, "thinkingConfig": {"thinkingBudget": 0}}}).encode()
+                                            "responseSchema": SCHEMA, "thinkingConfig": {"thinkingLevel": "low"}}}).encode()
     req = urllib.request.Request(API.format(model=model), data=body,
                                  headers={"Content-Type": "application/json", "x-goog-api-key": key})
     err = ""
