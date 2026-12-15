@@ -43,8 +43,18 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
 2. **Match-on-action y barridos orgánicos.** In/Out elegidos con flujo óptico (FFmpeg + OpenCV) junto con los JSON de
    `00_ANALISIS_GEMINI/`: el corte cae justo sobre los barridos de cámara (caídas hacia abajo, paneos, whip pans); el
    movimiento de salida de un plano empata con el de entrada del siguiente (misma dirección).
-3. **Ritmo picadito al beat.** Cortes de 0,4–1,1 s, con ráfagas más cortas (0,24–0,6 s) en el drop, sincronizados con los
+3. **Ritmo picadito al beat.** Cortes de 0,4–1,1 s, con ráfagas más cortas (0,24–0,6 s) en el drop (y más largos en las bajadas, ver 6), sincronizados con los
    transientes **reales** del audio de A1 (no una grilla teórica).
+4. **Barridos quirúrgicos, no universales (refinado 2026-12-15):** solo cuando la toma que sale viene estable y en foco,
+   como mucho ~25 % de los cortes, nunca dos seguidos ni en las bajadas. El corte cae **exacto en el pico del motion blur**
+   (2–4 cuadros): la que sale muestra hasta el cuadro pico y la que entra arranca en su pico y se asienta enseguida.
+   Nunca dejar el barrido entero al final del clip (parece un paneo largo).
+5. **Eje / 180°:** dentro de un bloque se mantiene el lado del sujeto en cuadro (izquierda/centro/derecha) y la dirección;
+   nada de saltos de eje que delaten el corte.
+6. **Dinámica musical completa de A1:** envolvente de energía → subidas, drops y bajadas. Sube o rompe → cortes más
+   picaditos; baja o breakdown → planos más largos, estables y respirados (largo ideal ≈ 1,6 − 1,25·energía s).
+7. **Foco, luz y limpieza:** solo tomas en foco, bien iluminadas y con figura-fondo clara (fuera tumultos confusos). El
+   In/Out va al tramo donde el sujeto está bien encuadrado/centrado y hace su movimiento más expresivo; sin partes muertas.
 - Técnico: `AppendToTimeline` toma `endFrame` como **exclusivo** (Resolve actual): con `-1` quedan huecos de 1 cuadro.
 
 ## Orden de planos
@@ -124,6 +134,10 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
   sujeto con escala de plano (entrada → DJ → público → siguiente DJ), match-on-action sobre barridos detectados con flujo
   óptico, cortes de 0,4–1,1 s (más cortos en el drop) sobre los transientes reales de A1. Reemplaza "nunca dos tomas
   seguidas del mismo tipo" y la unidad fija de 0,6 s para este tipo de pre-corte. Script: `precorte_bloques.py`.
+
+- **2026-12-15 (refinado, mismo día) · UOPA DIC:** barridos quirúrgicos (no en todos los cortes; corte en el pico del
+  blur), continuidad de eje/lado en cuadro, dinámica musical completa (drop rápido, breakdown lento y respirado),
+  filtro de foco/luz/figura-fondo e In/Out en el tramo más expresivo. Implementado en `precorte_bloques.py` (v2).
 
 ## Parámetros (los leen los scripts)
 ```json
@@ -323,9 +337,29 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
         0.24,
         0.6
       ],
-      "sincro": "transientes reales (onsets librosa) del audio de A1, tramo exacto"
+      "sincro": "transientes reales (onsets librosa) del audio de A1, tramo exacto",
+      "bajada_corte_s": [
+        0.96,
+        2.4
+      ]
     },
-    "script": "scripts/precorte_bloques.py"
+    "script": "scripts/precorte_bloques.py",
+    "barridos": {
+      "uso": "quirúrgico, no universal: tope ~25 % de los cortes, nunca dos seguidos, nunca en bajadas (energía<0,4)",
+      "condicion": "la toma que sale viene estable (flujo medio <1 px/cuadro) y en foco; blur corto (<=4 cuadros antes del pico)",
+      "corte": "EXACTO en el pico del motion blur: la que sale muestra hasta el cuadro pico; la que entra arranca en su pico y se asienta en <=3 cuadros; nunca el paneo entero al final del clip"
+    },
+    "eje_180": "mantener el lado del sujeto en cuadro (centroide de nitidez izq/centro/der) dentro del bloque; penalizar saltos izquierda↔derecha. La dirección de mirada no se mide (sin modelo de pose).",
+    "dinamica_musical": {
+      "energia": "envolvente RMS + densidad de transientes de A1, normalizada 0-1",
+      "largo_ideal_s": "1,6 - 1,25·energía (drop ≈0,35 · medio ≈0,9 · bajada ≈1,6)",
+      "subida_drop": "acelerar, cortes picaditos",
+      "bajada_breakdown": "planos más largos, estables y respirados (la estabilidad pesa el doble)"
+    },
+    "calidad": {
+      "descartar": "clips blandos (nitidez p70 < p25 global), oscuros (<28), quemados (>225) o sin figura-fondo (nitidez del centro baja)",
+      "in_out": "ventana deslizante al tramo más nítido, centrado y expresivo (movimiento del sujeto alto, de cámara bajo), cerca del tramo de Gemini"
+    }
   }
 }
 ```

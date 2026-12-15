@@ -57,8 +57,10 @@ Después de `curar_video_gemini.py`, el pre-corte en Resolve se arma con `precor
 cd ~/.claude/skills/aftermovie/scripts && PYTHONIOENCODING=utf-8 python3 precorte_bloques.py --dir "<carpeta>" \
     [--timeline "Timeline 1"] [--min-score 6] [--dry-run]
 ```
-Bloques de 3–4 cortes por sujeto con escala de plano, match-on-action sobre barridos (flujo óptico, caché en
-`00_ANALISIS_GEMINI/motion/`), cortes 0,4–1,1 s (drop 0,24–0,6 s) en los transientes reales de A1, duración exacta de A1,
+Bloques de 3–4 cortes por sujeto con escala de plano; barridos quirúrgicos (≤25 %, corte en el pico del blur, solo
+desde planos estables y en foco); continuidad de eje/lado; largo de toma según la energía de A1 (drop picadito, breakdown
+largo y respirado) sobre transientes reales; filtro de foco/luz/figura-fondo e In/Out en el tramo más expresivo
+(métricas locales cacheadas en `00_ANALISIS_GEMINI/motion/*_v2.json`, sin llamar a Gemini); duración exacta de A1,
 siempre en una pista de video **nueva** (no toca pistas ni bins existentes). Reglas en estilo.md › "Montaje por bloques".
 
 ## Reglas fijas

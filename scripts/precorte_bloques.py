@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Pre-corte con criterio de realización (reglas "montaje_bloques" de estilo.md, 2026-12-15):
+"""Pre-corte con criterio de realización (estilo.md › "Montaje por bloques", 2026-12-15, refinado v2 el mismo día).
 
-  1. Bloques narrativos de 3-4 cortes con escala de plano: entrada (gente llegando / lugar) → DJ (mismo DJ, de abierto a
-     detalle o al revés) → público (3-4 planos seguidos) → siguiente DJ → ... Nunca sujetos sueltos mezclados.
-  2. Match-on-action / barridos: flujo óptico (FFmpeg → frames 72 px → OpenCV Farneback) por clip; los cortes caen en
-     el pico de los barridos (whip pans, paneos, caídas). La toma que sale termina en el pico de su barrido y la que
-     entra arranca en un barrido de dirección parecida.
-  3. Ritmo picadito: cortes de 0,4-1,1 s (ráfagas de 0,24-0,6 s en el drop) sobre los transientes REALES del audio que
-     está en A1 del timeline (librosa onset strength sobre el tramo exacto que usa el clip de A1).
+  1. Bloques narrativos de 3-4 cortes con escala de plano: entrada → mismo DJ (abierto→detalle o al revés) → público
+     (3-4 seguidos) → siguiente DJ → ...
+  2. Barridos QUIRÚRGICOS, no universales (como mucho ~25 % de los cortes, nunca dos seguidos, nunca en las bajadas):
+     solo si la toma que sale viene estable y en foco y el barrido es corto (blur de 2-4 cuadros). El corte cae EXACTO
+     en el pico del blur: la que sale muestra hasta el cuadro pico; la que entra arranca en su pico y se asienta en
+     <=3 cuadros (nada de paneos largos).
+  3. Eje / 180°: el lado del sujeto en cuadro (centroide de nitidez) se mantiene dentro del bloque: se penaliza el salto
+     izquierda↔derecha. La dirección de mirada no se mide (no hay modelo de pose): el lado en cuadro es la aproximación.
+  4. Dinámica musical completa de A1: envolvente de energía (RMS + densidad de transientes) → subidas, drops y bajadas.
+     Largo ideal de toma = 1,6 - 1,25·energía (drop ≈0,35 s · medio ≈0,9 s · bajada ≈1,6 s), cortes en transientes reales.
+     En las bajadas pesa más la estabilidad: planos largos, quietos, respirados.
+  5. Foco, luz y limpieza: métricas locales por cuadro (nitidez Laplaciana, brillo, figura-fondo = nitidez del centro vs
+     total, movimiento del sujeto vs de cámara). Se descartan clips blandos, oscuros/quemados o confusos; el In/Out se
+     elige deslizando la ventana al tramo más nítido, centrado y expresivo (sujeto moviéndose, cámara quieta), cerca del
+     tramo que sugirió Gemini.
 
-Entrada: <dir>/00_ANALISIS_GEMINI/curacion.json (de curar_video_gemini.py). Caché de movimiento en
-00_ANALISIS_GEMINI/motion/. Arma en una pista de video NUEVA del timeline (nunca toca pistas existentes ni bins; los
-clips se buscan en el Media Pool por ruta y solo si faltan se importan en un bin nuevo "Pre-corte").
-Duración = exactamente la del clip de A1. AppendToTimeline usa endFrame EXCLUSIVO (Resolve 19/20).
+Entrada: <dir>/00_ANALISIS_GEMINI/curacion.json (caché de Gemini; este script NO llama a la API). Métricas visuales en
+00_ANALISIS_GEMINI/motion/*_v2.json. Arma en una pista de video NUEVA (nunca toca pistas ni bins existentes).
+Duración = exactamente la del clip de A1. AppendToTimeline usa endFrame EXCLUSIVO.
 
-  python3 precorte_bloques.py --dir "<carpeta>" [--timeline "Timeline 1"] [--min-score 6] [--dry-run] [--seed 7]
-Imprime solo un resumen corto; el plan completo queda en 00_ANALISIS_GEMINI/montaje_bloques[_vN].json.
+  python3 precorte_bloques.py --dir "<carpeta>" [--timeline "Timeline 1"] [--min-score 6] [--track-name X] [--dry-run]
 """
 import argparse, json, os, re, subprocess, sys
 from datetime import datetime
@@ -25,49 +31,58 @@ sys.path.append("/Library/Application Support/Blackmagic Design/DaVinci Resolve/
 SCALE = {"gran plano general": 0, "plano general": 0, "cenital/aereo": 0, "plano medio": 1, "primer plano": 2,
          "plano detalle": 3, "insert/marca": 3}
 TL_FPS = 25.0
-W, H = 72, 128
+W, H = 144, 256          # métricas de nitidez/encuadre
+FW, FH = 72, 128         # flujo óptico
+WHIP_MAX_SHARE = 0.25    # tope de cortes con barrido
+WHIP_BLUR_MAX = 4        # cuadros de blur permitidos antes del pico (barrido corto)
 
 
-# ---------------------------------------------------------------- audio (A1)
-def onsets_from_a1(path, start_s, dur_s, fps):
+# ---------------------------------------------------------------- audio (A1): transientes + energía
+def audio_a1(path, start_s, dur_s, fps):
     import librosa
     y, sr = librosa.load(path, sr=22050, mono=True, offset=start_s, duration=dur_s)
     hop = 256
     env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop)
-    on = librosa.onset.onset_detect(onset_envelope=env, sr=sr, hop_length=hop, backtrack=False, units="frames")
+    on = librosa.onset.onset_detect(onset_envelope=env, sr=sr, hop_length=hop, units="frames")
     t = librosa.frames_to_time(on, sr=sr, hop_length=hop)
     s = env[on] / (env.max() or 1)
-    tempo, beats = librosa.beat.beat_track(onset_envelope=env, sr=sr, hop_length=hop)
+    tempo, _ = librosa.beat.beat_track(onset_envelope=env, sr=sr, hop_length=hop)
     rms = librosa.feature.rms(y=y, hop_length=hop)[0]
-    rt = librosa.frames_to_time(np.arange(len(rms)), sr=sr, hop_length=hop)
-    # drop = ventana de 6 s con más energía (RMS) en la segunda mitad o donde sea máxima
-    win = max(1, int(6 / (hop / sr)))
-    cs = np.convolve(rms, np.ones(win) / win, mode="valid")
-    d0 = float(rt[int(np.argmax(cs))]) if len(cs) else dur_s * 0.5
-    return [(round(float(a) * fps) / fps, float(b)) for a, b in zip(t, s)], float(np.atleast_1d(tempo)[0]), (d0, d0 + 6)
+    n = min(len(rms), len(env))
+    k = max(1, int(1.0 * sr / hop))  # 1 s
+    sm = lambda v: np.convolve(v[:n], np.ones(k) / k, mode="same")
+    e = 0.65 * sm(rms) / (sm(rms).max() or 1) + 0.35 * sm(env) / (sm(env).max() or 1)
+    lo, hi = np.percentile(e, 8), np.percentile(e, 92)
+    e = np.clip((e - lo) / max(1e-6, hi - lo), 0, 1)
+    et = librosa.frames_to_time(np.arange(n), sr=sr, hop_length=hop)
+    energy = lambda x: float(np.interp(x, et, e))
+    return [(round(float(a) * fps) / fps, float(b)) for a, b in zip(t, s)], float(np.atleast_1d(tempo)[0]), energy
 
 
-def cut_grid(onsets, total_s, drop, fps):
-    """Cortes sobre transientes: 0,4-1,1 s; en el drop 0,24-0,6 s. Prefiere el transiente más fuerte cerca del largo ideal."""
+def section(e, slope):
+    if e >= 0.7: return "drop"
+    if e <= 0.35: return "bajada"
+    return "subida" if slope > 0.08 else "medio"
+
+
+def cut_grid(onsets, total_s, energy, fps):
+    """Largo ideal según energía (1,6 - 1,25·e). Corte en el transiente más fuerte cerca del ideal."""
     cuts, t = [0.0], 0.0
     while True:
-        indrop = drop[0] <= t < drop[1]
-        lo, hi, ideal = (0.24, 0.6, 0.4) if indrop else (0.4, 1.1, 0.7)
+        e = energy(t + 0.3)
+        ideal = 1.6 - 1.25 * e
+        lo, hi = max(0.24, ideal * 0.6), ideal * 1.5
         if total_s - t <= hi + lo * 0.5:
             break
         cand = [(o, s) for o, s in onsets if t + lo <= o <= t + hi]
-        if cand:
-            o = max(cand, key=lambda c: c[1] - 0.6 * abs(c[0] - t - ideal))[0]
-        else:
-            o = round((t + ideal) * fps) / fps
-        cuts.append(o)
-        t = o
+        o = max(cand, key=lambda c: c[1] - 0.8 * abs(c[0] - t - ideal) / ideal)[0] if cand else round((t + ideal) * fps) / fps
+        cuts.append(o); t = o
     cuts.append(total_s)
     return cuts
 
 
-# ---------------------------------------------------------------- movimiento
-def motion(path, cache):
+# ---------------------------------------------------------------- métricas visuales por cuadro
+def metrics(path, cache):
     if os.path.exists(cache):
         return json.load(open(cache))
     import cv2
@@ -76,19 +91,42 @@ def motion(path, cache):
     fr = np.frombuffer(p.stdout, np.uint8)
     n = len(fr) // (W * H)
     fr = fr[: n * W * H].reshape(n, H, W)
-    dx, dy = [0.0], [0.0]
-    for i in range(1, n):
-        f = cv2.calcOpticalFlowFarneback(fr[i - 1], fr[i], None, 0.5, 2, 9, 2, 5, 1.1, 0)
-        dx.append(float(np.median(f[..., 0]))); dy.append(float(np.median(f[..., 1])))
-    mag = np.hypot(dx, dy)
-    thr = max(1.6, float(np.median(mag)) * 3)
+    xs = np.linspace(-1, 1, W)[None, :]
+    o = {k: [] for k in ("sharp", "fg", "xc", "bright", "dx", "dy", "mag", "subj")}
+    prev = None
+    for f in fr:
+        lap = np.abs(cv2.Laplacian(f, cv2.CV_32F))
+        sh = float(lap.var())
+        c = lap[H // 4: 3 * H // 4, W // 4: 3 * W // 4]
+        o["sharp"].append(round(sh, 1)); o["fg"].append(round(float(c.var()) / (sh or 1), 3))
+        wgt = cv2.GaussianBlur(lap, (0, 0), 5)
+        o["xc"].append(round(float((wgt * xs).sum() / (wgt.sum() or 1)), 3)); o["bright"].append(round(float(f.mean()), 1))
+        sm = cv2.resize(f, (FW, FH), interpolation=cv2.INTER_AREA)
+        if prev is None:
+            dx = dy = mg = sb = 0.0
+        else:
+            fl = cv2.calcOpticalFlowFarneback(prev, sm, None, 0.5, 2, 9, 2, 5, 1.1, 0)
+            dx, dy = float(np.median(fl[..., 0])), float(np.median(fl[..., 1]))
+            mg = float(np.hypot(dx, dy))
+            res = np.hypot(fl[..., 0] - dx, fl[..., 1] - dy)  # movimiento del sujeto, sin la cámara
+            sb = float(np.percentile(res, 90))
+        prev = sm
+        for k, v in (("dx", dx), ("dy", dy), ("mag", mg), ("subj", sb)):
+            o[k].append(round(v, 2))
+    mag = np.array(o["mag"])
+    thr = max(1.6, float(np.median(mag)) * 3) if n else 1.6
     ev = []
     for i in range(2, n - 2):
         if mag[i] >= thr and mag[i] == mag[i - 2:i + 3].max():
-            ev.append([round(i / TL_FPS, 2), round(dx[i], 2), round(dy[i], 2), round(float(mag[i]), 2)])
-    out = {"n": n, "whips": ev, "mag": [round(float(m), 2) for m in mag]}
-    json.dump(out, open(cache, "w"))
-    return out
+            b = i
+            while b > 0 and mag[b - 1] >= thr * 0.5: b -= 1
+            a_ = i
+            while a_ < n - 1 and mag[a_ + 1] >= thr * 0.5: a_ += 1
+            ev.append({"f": i, "dx": o["dx"][i], "dy": o["dy"][i], "mag": round(float(mag[i]), 2),
+                       "blur_antes": i - b, "blur_despues": a_ - i})
+    o.update(n=n, thr=round(thr, 2), whips=ev)
+    json.dump(o, open(cache, "w"))
+    return o
 
 
 def cos(a, b):
@@ -96,7 +134,6 @@ def cos(a, b):
     return 0.0 if not na or not nb else (a[0] * b[0] + a[1] * b[1]) / (na * nb)
 
 
-# ---------------------------------------------------------------- bloques
 def ts(r):
     try:
         return datetime.fromisoformat(r["creation"].replace("Z", "+00:00")).timestamp()
@@ -176,50 +213,96 @@ def plan_blocks(n_shots, rows, drop_idx):
     return seq
 
 
-# ---------------------------------------------------------------- tramos con match-on-action
-def choose_ranges(seq, lens_f, mot):
-    used = {}  # rel -> list of (a,b) seconds
-    out, prev_dir = [], None
+# ---------------------------------------------------------------- calidad de clip y tramo expresivo
+class Q:
+    def __init__(self, mets):
+        allv = lambda k: np.concatenate([np.array(m[k]) for m in mets.values() if m["n"]]) if mets else np.zeros(1)
+        self.sh75 = float(np.percentile(allv("sharp"), 75)) or 1
+        self.sh25 = float(np.percentile(allv("sharp"), 25))
+        self.sb75 = float(np.percentile(allv("subj"), 75)) or 1
+        self.fg50 = float(np.percentile(allv("fg"), 50))
+
+    def clip_ok(self, m):
+        if not m["n"]:
+            return False, "sin cuadros"
+        sh, br, fg = np.percentile(m["sharp"], 70), np.median(m["bright"]), np.median(m["fg"])
+        if sh < self.sh25: return False, "fuera de foco/blanda"
+        if br < 28: return False, "muy oscura"
+        if br > 225: return False, "quemada"
+        if fg < self.fg50 * 0.55: return False, "confusa (sin figura-fondo)"
+        return True, ""
+
+    def window(self, m, i0, i1, e, gem_in, prev_side):
+        """Puntaje del tramo [i0,i1): nitidez + centrado + expresividad del sujeto + estabilidad (más en bajadas)."""
+        sl = slice(i0, i1)
+        sharp = min(1.2, float(np.mean(m["sharp"][sl])) / self.sh75)
+        xc = float(np.mean(m["xc"][sl]))
+        cen = 1 - min(1, abs(xc) * 1.5)
+        expr = min(1.0, float(np.mean(m["subj"][sl])) / self.sb75)
+        cam = min(1.0, float(np.mean(m["mag"][sl])) / 3)
+        br = float(np.mean(m["bright"][sl]))
+        sc = 1.2 * sharp + 0.6 * cen + 0.7 * expr - (0.6 + 0.9 * (1 - e)) * cam
+        sc -= 0.6 if br < 35 or br > 220 else 0
+        sc -= 0.25 * min(1, abs(i0 / TL_FPS - gem_in) / 3)  # cerca del tramo que eligió Gemini
+        if prev_side is not None and abs(prev_side) > 0.2 and abs(xc) > 0.2 and np.sign(prev_side) != np.sign(xc):
+            sc -= 0.5  # salto de eje: el sujeto cambia de lado
+        return sc, xc
+
+
+# ---------------------------------------------------------------- tramos
+def choose_ranges(seq, lens_f, mets, q, energies):
+    used, out = {}, []
+    prev_side, prev_blk, prev_whip_dir, whips_used, last_whip = None, None, None, 0, -9
+    max_whips = int(len(seq) * WHIP_MAX_SHARE)
 
     def free(rel, a, b):
         return all(b <= x or a >= y for x, y in used.get(rel, []))
 
     for i, ((blk, r), nf) in enumerate(zip(seq, lens_f)):
-        L, dur, m = nf / TL_FPS, r["dur"], mot[r["rel"]]
-        whips = m["whips"]
+        m, e = mets[r["rel"]], energies[i]
+        side = prev_side if blk == prev_blk else None
+        n = m["n"]
         best = None
-        # entrada: arrancar en un barrido de dirección parecida a la salida anterior (match-on-action)
-        if prev_dir is not None:
-            for t, dx, dy, mg in whips:
-                a = max(0.0, t - 2 / TL_FPS)
-                if a + L <= dur and free(r["rel"], a, a + L) and cos(prev_dir, (dx, dy)) > 0.4:
-                    sc = cos(prev_dir, (dx, dy)) + mg / 10
+        # 1) entrada en barrido (solo si la anterior salió en barrido): arranca en el pico, se asienta en <=3 cuadros
+        if prev_whip_dir is not None:
+            for w in m["whips"]:
+                i0, i1 = w["f"], w["f"] + nf
+                if i1 <= n and w["blur_despues"] <= 3 and cos(prev_whip_dir, (w["dx"], w["dy"])) > 0.4 and free(r["rel"], i0, i1):
+                    sc, xc = q.window(m, i0 + 3, i1, e, r["in_s"], side) if i1 - i0 > 4 else q.window(m, i0, i1, e, r["in_s"], side)
                     if not best or sc > best[0]:
-                        best = (sc, a, "entra_en_barrido")
-        # salida: terminar justo en el pico de un barrido propio (el corte cae sobre el movimiento)
-        if not best:
-            for t, dx, dy, mg in whips:
-                a = t - L
-                if a >= 0 and free(r["rel"], a, t):
-                    sc = mg / 10 - abs(a - r["in_s"]) / max(dur, 1) * 0.5
-                    if not best or sc > best[0]:
-                        best = (sc, a, "sale_en_barrido")
-        if not best:  # tramo recomendado por Gemini (o el siguiente libre)
-            a = min(r["in_s"], max(0.0, dur - L))
-            step = 0.0
-            while not free(r["rel"], a, a + L) and step < dur:
-                step += L
-                a = (r["in_s"] + step) % max(0.01, dur - L)
-            best = (0, a, "tramo_gemini")
-        a = round(best[1] * TL_FPS) / TL_FPS
-        used.setdefault(r["rel"], []).append((a, a + L))
-        # dirección del movimiento al final de la toma (para que la siguiente empate)
-        e = min(m["n"] - 1, int(round((a + L) * TL_FPS)))
-        near = [w for w in whips if abs(w[0] - (a + L)) <= 0.16]
-        prev_dir = (near[0][1], near[0][2]) if near else None
+                        best = (sc + 0.2, i0, xc, "entra_en_pico_barrido", None)
+        # 2) tramo normal: ventana deslizante sobre todo el clip
+        normal = None
+        for i0 in range(0, max(1, n - nf + 1), 2):
+            if free(r["rel"], i0, i0 + nf):
+                sc, xc = q.window(m, i0, i0 + nf, e, r["in_s"], side)
+                if not normal or sc > normal[0]:
+                    normal = (sc, i0, xc, "tramo_limpio", None)
+        if normal and (not best or normal[0] > best[0] + 0.15):
+            best = normal
+        # 3) salida en barrido: quirúrgico. Cuerpo estable y nítido, blur corto, corte en el pico, con cupo y sin repetir
+        if (prev_whip_dir is None and e >= 0.4 and whips_used < max_whips and i - last_whip > 1 and i < len(seq) - 1):
+            for w in m["whips"]:
+                i1 = w["f"] + 1; i0 = i1 - nf
+                if i0 < 0 or w["blur_antes"] > WHIP_BLUR_MAX or not free(r["rel"], i0, i1):
+                    continue
+                body = slice(i0, max(i0 + 1, i1 - w["blur_antes"] - 1))
+                if float(np.mean(m["mag"][body])) > 1.0 or float(np.mean(m["sharp"][body])) < q.sh75 * 0.6:
+                    continue
+                sc, xc = q.window(m, i0, body.stop, e, r["in_s"], side)
+                if best and sc >= best[0] - 0.15:
+                    best = (sc, i0, xc, "sale_en_pico_barrido", (w["dx"], w["dy"]))
+        if best is None:  # sin tramo libre: el del principio
+            best = (0, 0, 0.0, "tramo_limpio", None)
+        _, i0, xc, kind, wdir = best
+        used.setdefault(r["rel"], []).append((i0, i0 + nf))
+        if kind == "sale_en_pico_barrido":
+            whips_used += 1; last_whip = i
+        prev_whip_dir = wdir
+        prev_side, prev_blk = xc, blk
         out.append({"n": i + 1, "bloque": blk, "clip": r["rel"], "path": r["path"], "plano": r["tipo_plano"],
-                    "in_s": a, "frames": nf, "corte": best[2], "rot": r["rotacion"], "src_fps": r["fps"],
-                    "sale_con_barrido": bool(near), "mag_corte": m["mag"][e] if m["mag"] else 0})
+                    "in_s": round(i0 / TL_FPS, 2), "frames": nf, "corte": kind, "energia": round(e, 2),
+                    "lado": "izq" if xc < -0.2 else "der" if xc > 0.2 else "centro", "src_fps": r["fps"]})
     return out
 
 
@@ -229,6 +312,7 @@ def main():
     ap.add_argument("--dir", required=True)
     ap.add_argument("--timeline", default="Timeline 1")
     ap.add_argument("--min-score", type=float, default=6.0)
+    ap.add_argument("--track-name", default="Pre-corte refinado")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     adir = os.path.join(a.dir, "00_ANALISIS_GEMINI")
@@ -244,40 +328,57 @@ def main():
     assert len(a1) == 1, "A1 debe tener un solo clip (el tema)"
     REC0, TOTAL = a1[0].GetStart(), a1[0].GetDuration()
     song = a1[0].GetMediaPoolItem().GetClipProperty("File Path")
-    onsets, tempo, drop = onsets_from_a1(song, a1[0].GetLeftOffset() / fps, TOTAL / fps, fps)
-    cuts = cut_grid(onsets, TOTAL / fps, drop, fps)
+    onsets, tempo, energy = audio_a1(song, a1[0].GetLeftOffset() / fps, TOTAL / fps, fps)
+    cuts = cut_grid(onsets, TOTAL / fps, energy, fps)
     fr = [round(c * fps) for c in cuts]
     lens_f = [b - a_ for a_, b in zip(fr, fr[1:])]
-    drop_idx = next((i for i, c in enumerate(cuts) if c >= drop[0]), len(cuts))
+    mids = [(x + y) / 2 for x, y in zip(cuts, cuts[1:])]
+    energies = [energy(t) for t in mids]
 
-    seq = plan_blocks(len(lens_f), rows, drop_idx)
+    # métricas visuales de todos los candidatos (caché) → filtro de foco/luz/limpieza → re-ranking
     mdir = os.path.join(adir, "motion"); os.makedirs(mdir, exist_ok=True)
-    mot = {}
-    for r in {r["rel"]: r for _, r in seq}.values():
-        mot[r["rel"]] = motion(r["path"], os.path.join(mdir, re.sub(r"[^\w.-]", "_", r["rel"]) + ".json"))
-    shots = choose_ranges(seq, lens_f, mot)
+    mets = {r["rel"]: metrics(r["path"], os.path.join(mdir, re.sub(r"[^\w.-]", "_", r["rel"]) + "_v2.json")) for r in rows}
+    q = Q(mets)
+    keep, desc = [], {}
+    for r in rows:
+        ok, why = q.clip_ok(mets[r["rel"]])
+        if not ok:
+            desc[why] = desc.get(why, 0) + 1; continue
+        m = mets[r["rel"]]
+        r = dict(r, score=r["score"] + 1.5 * min(1.2, np.percentile(m["sharp"], 70) / q.sh75) + float(np.median(m["fg"])))
+        keep.append(r)
+    drop_idx = next((i for i, e in enumerate(energies) if e >= 0.7), len(energies))
+    seq = plan_blocks(len(lens_f), keep, drop_idx)
+    shots = choose_ranges(seq, lens_f, mets, q, energies)
     assert sum(s["frames"] for s in shots) == TOTAL
 
-    k, base = 1, os.path.join(adir, "montaje_bloques")
+    k, base = 1, os.path.join(adir, "montaje_refinado")
     path = base + ".json"
     while os.path.exists(path):
         k += 1; path = f"{base}_v{k}.json"
-    summ = {"frames": TOTAL, "tomas": len(shots), "bpm": round(tempo, 1), "drop_s": [round(drop[0], 2), round(drop[1], 2)],
-            "dur_media_s": round(TOTAL / fps / len(shots), 2), "min_max_s": [round(min(lens_f) / fps, 2), round(max(lens_f) / fps, 2)],
-            "bloques": [], "cortes": {}}
+    secs, last = [], None
+    for c, e in zip(cuts, energies):
+        sl = (energy(c + 1) - energy(max(0, c - 1))) / 2
+        s_ = section(e, sl)
+        if s_ != last: secs.append(f"{s_}@{c:.1f}s"); last = s_
+    by = lambda key: {v: sum(1 for s in shots if s[key] == v) for v in sorted({s[key] for s in shots})}
+    summ = {"frames": TOTAL, "tomas": len(shots), "bpm": round(tempo, 1), "secciones": " ".join(secs),
+            "dur_s_por_seccion": {}, "cortes": by("corte"), "lado": by("lado"), "clips_descartados": desc,
+            "candidatos": len(keep), "clips_usados": len({s["clip"] for s in shots})}
+    for s, c in zip(shots, cuts):
+        sec = section(s["energia"], 0)
+        summ["dur_s_por_seccion"].setdefault(sec, []).append(s["frames"] / fps)
+    summ["dur_s_por_seccion"] = {k_: [round(min(v), 2), round(float(np.mean(v)), 2), round(max(v), 2)] for k_, v in summ["dur_s_por_seccion"].items()}
+    blocks = []
     for s in shots:
-        if not summ["bloques"] or summ["bloques"][-1][0] != s["bloque"] or s["n"] == 1:
-            summ["bloques"].append([s["bloque"], 0])
-        summ["bloques"][-1][1] += 1
-        summ["cortes"][s["corte"]] = summ["cortes"].get(s["corte"], 0) + 1
-    summ["rotar"] = sorted({s["clip"] for s in shots if s["rot"] != "none"})
+        if not blocks or blocks[-1][0] != s["bloque"]: blocks.append([s["bloque"], 0])
+        blocks[-1][1] += 1
+    summ["bloques"] = len(blocks)
     json.dump({"resumen": summ, "tomas": shots}, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     summ["plan"] = path
     if a.dry_run:
-        summ["bloques"] = " → ".join(f"{b}×{n}" for b, n in summ["bloques"])
         print(json.dumps(summ, ensure_ascii=False)); return
 
-    # --- Resolve: pista nueva, nada existente se toca
     sig = lambda: [(t, i, x.GetStart(), x.GetEnd(), x.GetLeftOffset()) for t in ("video", "audio")
                    for i in range(1, tl.GetTrackCount(t) + 1) for x in (tl.GetItemListInTrack(t, i) or [])]
     before = sig()
@@ -296,7 +397,7 @@ def main():
     p.SetCurrentTimeline(tl)
     assert tl.AddTrack("video"), "no se pudo crear la pista"
     vt = tl.GetTrackCount("video")
-    tl.SetTrackName("video", vt, "Pre-corte bloques")
+    tl.SetTrackName("video", vt, a.track_name)
     infos, rec = [], REC0
     for s in shots:
         it = bypath[os.path.realpath(s["path"])]
@@ -311,7 +412,6 @@ def main():
                 fin=v[-1].GetEnd() if v else None, fin_A1=REC0 + TOTAL,
                 huecos=sum(1 for x, y in zip(v, v[1:]) if y.GetStart() != x.GetEnd()),
                 resto_intacto=[x for x in sig() if x[0] != "video" or x[1] != vt] == before)
-    summ["bloques"] = " → ".join(f"{b}×{n}" for b, n in summ["bloques"])
     print(json.dumps(summ, ensure_ascii=False))
 
 
