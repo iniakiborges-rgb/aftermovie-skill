@@ -286,7 +286,7 @@ def subclip(c, dst):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dir", default=os.getcwd(), help="Carpeta de clips (por defecto, la actual)")
-    ap.add_argument("--model", default="gemini-2.5-flash")
+    ap.add_argument("--model", default="gemini-3.5-flash-lite")
     ap.add_argument("--min-score", type=float, default=6.0, help="Puntaje mínimo para entrar al pre-corte")
     ap.add_argument("--target", type=float, default=0, help="Duración objetivo del pre-corte en s (0 = sin límite)")
     ap.add_argument("--max-clips", type=int, default=0, help="Tope de tomas (0 = sin tope)")

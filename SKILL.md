@@ -19,7 +19,7 @@ haya Resolve abierto), antes de cualquier otra cosa:
        [--target <s>] [--min-score 6] [--max-clips N] [--fps 25]
    ```
    - Necesita `GEMINI_API_KEY` en el entorno (si falta, pedila: `! export GEMINI_API_KEY=...` o agregarla a `~/.zshrc`).
-     Sube 3 fotogramas de 768 px por clip a la API de Gemini (gemini-2.5-flash): es lo que el usuario pidió para este flujo.
+     Sube 3 fotogramas de 768 px por clip a la API de Gemini (gemini-3.5-flash-lite): es lo que el usuario pidió para este flujo.
    - Por clip: puntaje 1-10, usable, tipo de plano, categoría, nota de color/exposición, `in_s` + `dur_s`, rol narrativo
      (apertura → presentación → desarrollo → clímax → cierre), energía, rotación, SFX y búsquedas Openverse.
    - Salidas (nunca borra ni mueve originales; si ya existen, crea `_v2`, `_v3`…):
