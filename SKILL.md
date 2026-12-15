@@ -51,6 +51,16 @@ haya Resolve abierto), antes de cualquier otra cosa:
 6. Si además es un **aftermovie** completo, seguir con las fases de abajo usando el análisis de Gemini como apoyo
    para clasificar y elegir apertura/cierre (las hojas de contacto siguen siendo obligatorias).
 
+## Pre-corte con criterio (bloques + barridos + transientes) — por defecto desde 2026-12-15
+Después de `curar_video_gemini.py`, el pre-corte en Resolve se arma con `precorte_bloques.py` (no con el EDL "collage"):
+```
+cd ~/.claude/skills/aftermovie/scripts && PYTHONIOENCODING=utf-8 python3 precorte_bloques.py --dir "<carpeta>" \
+    [--timeline "Timeline 1"] [--min-score 6] [--dry-run]
+```
+Bloques de 3–4 cortes por sujeto con escala de plano, match-on-action sobre barridos (flujo óptico, caché en
+`00_ANALISIS_GEMINI/motion/`), cortes 0,4–1,1 s (drop 0,24–0,6 s) en los transientes reales de A1, duración exacta de A1,
+siempre en una pista de video **nueva** (no toca pistas ni bins existentes). Reglas en estilo.md › "Montaje por bloques".
+
 ## Reglas fijas
 - **No tocar nada existente** en el Media Pool ni en los timelines. Solo se crean bins y timelines nuevos; si el
   nombre existe, los scripts usan "v2", "v3"... No mover, renombrar ni borrar ítems del usuario.

@@ -34,7 +34,21 @@ Si el evento tiene bandas y DJs, **esta estructura manda** sobre la de subida/hu
 - **Drop:** impacto + film burn grande + ráfaga de medias unidades. Después, las ráfagas y las tomas largas alternadas.
 - **Cierre con marca:** cartel o logo durante unas 3 unidades.
 
+## Montaje por bloques (confirmado 2026-12-15 · manda sobre "Orden de planos" y la unidad de 0,6 s)
+Nada de collage aleatorio: se edita con criterio de realización. Lo implementa `scripts/precorte_bloques.py`.
+1. **Bloques narrativos de 3–4 cortes con escala de plano.** Micro-secuencias coherentes, nunca sujetos sueltos mezclados:
+   entrada (2–3 planos de gente llegando / lugar) → **mismo DJ** escalando plano (abierto/fuera de cabina → medio →
+   detalle de mano/consola, o al revés de detalle a abierto, alternando por bloque) → 3–4 planos seguidos de **público**
+   disfrutando → **siguiente DJ** → …
+2. **Match-on-action y barridos orgánicos.** In/Out elegidos con flujo óptico (FFmpeg + OpenCV) junto con los JSON de
+   `00_ANALISIS_GEMINI/`: el corte cae justo sobre los barridos de cámara (caídas hacia abajo, paneos, whip pans); el
+   movimiento de salida de un plano empata con el de entrada del siguiente (misma dirección).
+3. **Ritmo picadito al beat.** Cortes de 0,4–1,1 s, con ráfagas más cortas (0,24–0,6 s) en el drop, sincronizados con los
+   transientes **reales** del audio de A1 (no una grilla teórica).
+- Técnico: `AppendToTimeline` toma `endFrame` como **exclusivo** (Resolve actual): con `-1` quedan huecos de 1 cuadro.
+
 ## Orden de planos
+- *(Superado el 2026-12-15 por "Montaje por bloques": dentro de un bloque sí van planos seguidos del mismo sujeto; la alternancia de tipos es entre bloques.)*
 - El ciclo es DJ → público → banda → plano general. Nunca dos tomas seguidas del mismo tipo.
 - Intercalar detalles (manos en el controlador, brindis, corazones) y caras que miran a cámara y sonríen.
 - No poner cerca dos planos casi iguales, aunque sean de tipos distintos (por ejemplo, dos generales desde el mismo balcón).
@@ -106,22 +120,83 @@ Si el evento tiene bandas y DJs, **esta estructura manda** sobre la de subida/hu
     escena de cabina mano→DJ→detalle con marcador de Brightness Flash · revisar más cuadros para elegir el momento de "las dos juntas" ·
     destellos en Add · cola de audio de ~0,5 s · sin marcador de zoom in en la apertura.
 
+- **2026-12-15 · UOPA DIC (pedido explícito del editor):** basta de collages aleatorios. Bloques de 3–4 cortes por
+  sujeto con escala de plano (entrada → DJ → público → siguiente DJ), match-on-action sobre barridos detectados con flujo
+  óptico, cortes de 0,4–1,1 s (más cortos en el drop) sobre los transientes reales de A1. Reemplaza "nunca dos tomas
+  seguidas del mismo tipo" y la unidad fija de 0,6 s para este tipo de pre-corte. Script: `precorte_bloques.py`.
+
 ## Parámetros (los leen los scripts)
 ```json
 {
   "shot_unit_seconds": 0.6,
   "gap_seconds": 0.6,
   "build_seconds": 8,
-  "type_cycle": ["DJ", "público", "banda", "general"],
+  "type_cycle": [
+    "DJ",
+    "público",
+    "banda",
+    "general"
+  ],
   "pattern": {
     "open_units": 3,
-    "build_units": [2, 2, 2, 1, 1],
+    "build_units": [
+      2,
+      2,
+      2,
+      1,
+      1
+    ],
     "burst_count": 8,
     "burst_len_units": 0.5,
     "burst_zoom": 1.2,
     "drop_blocks": [
-      {"hold": 3}, {"run": [1, 1, 1, 1]}, {"hold": 4}, {"run": [0.5, 0.5, 1, 1, 1]},
-      {"hold": 4}, {"run": [1, 1, 1, 1, 0.5, 0.5]}, {"hold": 4}, {"run": [1, 1, 1, 2]}
+      {
+        "hold": 3
+      },
+      {
+        "run": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "hold": 4
+      },
+      {
+        "run": [
+          0.5,
+          0.5,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "hold": 4
+      },
+      {
+        "run": [
+          1,
+          1,
+          1,
+          1,
+          0.5,
+          0.5
+        ]
+      },
+      {
+        "hold": 4
+      },
+      {
+        "run": [
+          1,
+          1,
+          1,
+          2
+        ]
+      }
     ],
     "close_units": 3
   },
@@ -134,16 +209,46 @@ Si el evento tiene bandas y DJs, **esta estructura manda** sobre la de subida/hu
     "party_fit": "rotate",
     "party_rotated_zoom": 2.71,
     "party_big_len": 1.0,
-    "party_no_flash_blocks": ["Cabina"],
-    "composite_cycle": ["Add", "Add", "Screen", "Add", "Add", "LinearDodge"]
+    "party_no_flash_blocks": [
+      "Cabina"
+    ],
+    "composite_cycle": [
+      "Add",
+      "Add",
+      "Screen",
+      "Add",
+      "Add",
+      "LinearDodge"
+    ]
   },
-  "ambience": {"enabled": true, "level": "bajito (~-18 dB, a oído)", "in_seconds": 5.0},
+  "ambience": {
+    "enabled": true,
+    "level": "bajito (~-18 dB, a oído)",
+    "in_seconds": 5.0
+  },
   "fade_out_seconds": 1.0,
   "audio_tail_seconds": 0.48,
-  "party_block_order": ["Apertura DJs", "Bandas", "DJs", "Cabina", "Público"],
-  "party_default_beats": {"Apertura DJs": 1, "Bandas": 4, "DJs": 3, "Cabina": 4, "Público": 2},
-  "party_punch_in": {"zoom": 1.5, "beats": 1},
-  "party_effect_markers": {"Cabina": "Brightness Flash"},
+  "party_block_order": [
+    "Apertura DJs",
+    "Bandas",
+    "DJs",
+    "Cabina",
+    "Público"
+  ],
+  "party_default_beats": {
+    "Apertura DJs": 1,
+    "Bandas": 4,
+    "DJs": 3,
+    "Cabina": 4,
+    "Público": 2
+  },
+  "party_punch_in": {
+    "zoom": 1.5,
+    "beats": 1
+  },
+  "party_effect_markers": {
+    "Cabina": "Brightness Flash"
+  },
   "volumes_db": {
     "Tema": "0 dB",
     "Riser": "-5 dB",
@@ -161,11 +266,66 @@ Si el evento tiene bandas y DJs, **esta estructura manda** sobre la de subida/hu
     "ambience": "crowd|public|ambien|atmos"
   },
   "preferred_resources": {
-    "flashes": ["Filmburn1 (Screen).mov", "16mm Film Burn (4).mov", "Chemistry 2.mov"],
-    "riser": ["Riser Sound Effect.mp3"],
-    "ambience": ["Cheering Crowd"],
-    "impact": ["Trailer Thud Hit.wav"],
-    "whoosh": ["Woosh Effect 4.wav", "Woosh Effect 14.wav", "15. Whoosh Swoosh.wav", "Paper Whoosh 2 (0-01).wav", "Woosh Effect 6.wav", "Woosh Effect 5.wav"]
+    "flashes": [
+      "Filmburn1 (Screen).mov",
+      "16mm Film Burn (4).mov",
+      "Chemistry 2.mov"
+    ],
+    "riser": [
+      "Riser Sound Effect.mp3"
+    ],
+    "ambience": [
+      "Cheering Crowd"
+    ],
+    "impact": [
+      "Trailer Thud Hit.wav"
+    ],
+    "whoosh": [
+      "Woosh Effect 4.wav",
+      "Woosh Effect 14.wav",
+      "15. Whoosh Swoosh.wav",
+      "Paper Whoosh 2 (0-01).wav",
+      "Woosh Effect 6.wav",
+      "Woosh Effect 5.wav"
+    ]
+  },
+  "montaje_bloques": {
+    "bloques": {
+      "cortes_por_bloque": [
+        3,
+        4
+      ],
+      "orden": [
+        "entrada (gente llegando / lugar, 2-3)",
+        "DJ (mismo DJ, escala abierto→medio→detalle o al revés, alternando)",
+        "público (3-4 seguidos)",
+        "siguiente DJ",
+        "..."
+      ],
+      "escala_plano": {
+        "general": 0,
+        "medio": 1,
+        "primer plano": 2,
+        "detalle/mano/consola": 3
+      },
+      "no_mezclar_sujetos_sueltos": true
+    },
+    "match_on_action": {
+      "fuente": "flujo óptico FFmpeg→OpenCV Farneback (72 px, 25 fps) + JSON de 00_ANALISIS_GEMINI",
+      "regla": "cortar en el pico de los barridos (whip pan, paneo, caída hacia abajo); la toma entrante arranca en un barrido de dirección parecida (cos>0,4)"
+    },
+    "ritmo": {
+      "corte_s": [
+        0.4,
+        1.1
+      ],
+      "drop_corte_s": [
+        0.24,
+        0.6
+      ],
+      "sincro": "transientes reales (onsets librosa) del audio de A1, tramo exacto"
+    },
+    "script": "scripts/precorte_bloques.py"
   }
 }
 ```
