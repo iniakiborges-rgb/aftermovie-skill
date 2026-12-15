@@ -95,10 +95,14 @@ def free_path(path):
     return f"{stem}_v{k}{ext}"
 
 
-def find_clips(root):
+ESTILO_EXTRA = ""
+
+
+def find_clips(root, exclude=()):
     out = []
+    ex = {e.strip().lower() for e in exclude}
     for d, dirs, files in os.walk(root):
-        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and not OUT_RX.match(x))
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and not OUT_RX.match(x) and x.strip().lower() not in ex)
         for f in sorted(files):
             if not f.startswith(".") and os.path.splitext(f)[1].lower() in VIDEO_EXT:
                 out.append(os.path.join(d, f))
@@ -188,7 +192,7 @@ def analyze(path, info, a, key, fdir, cdir):
     maxd = max(0.8, min(a.max_shot, info["dur"]))
     prompt = PROMPT.format(name=os.path.basename(path), dur=info["dur"], w=info["w"], h=info["h"],
                            ts=", ".join(f"{t:.2f}s" for t, _ in jpgs), maxd=maxd, planos=PLANOS, categ=CATEG,
-                           roles=ROLES)
+                           roles=ROLES) + ESTILO_EXTRA
     g = gemini(a.model, key, prompt, jpgs)
     # saneo de tramo
     dur_s = max(0.8, min(float(g.get("dur_s") or 2.5), maxd))
@@ -294,13 +298,23 @@ def main():
     ap.add_argument("--force", action="store_true", help="Ignorar caché y volver a consultar a Gemini")
     ap.add_argument("--solo-analisis", action="store_true", help="Solo analizar: sin EDL, selección ni sub-clips")
     ap.add_argument("--no-subclips", action="store_true")
+    ap.add_argument("--exclude", action="append", default=[],
+                    help="Nombre de subcarpeta a excluir (repetible; ignora espacios y mayúsculas)")
+    ap.add_argument("--estilo", help="estilo_referencia.json: suma sus criterios al prompt (no invalida la caché)")
     a = ap.parse_args()
+    global ESTILO_EXTRA
+    if a.estilo:
+        ag = json.load(open(a.estilo, encoding="utf-8"))["agregado"]
+        ESTILO_EXTRA = ("\nCriterios del estilo de referencia (priorizá tomas que encajen): plano promedio "
+                        f"{ag['plano_prom_s']} s (mediana {ag['plano_mediana_s']} s, p10-p90 {ag['plano_p10_p90_s']}); "
+                        f"tipos de plano {ag['tipos_plano']}; contenido {ag['contenido']}; movimiento {ag['movimiento']}. "
+                        "dur_s debe parecerse a esas duraciones. Reglas: " + " | ".join(ag["reglas"][:8]))
 
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
         sys.exit("Falta GEMINI_API_KEY (export GEMINI_API_KEY=... en ~/.zshrc).")
     root = os.path.abspath(os.path.expanduser(a.dir))
-    clips = find_clips(root)
+    clips = find_clips(root, a.exclude)
     if not clips:
         sys.exit(f"No hay clips de video en {root}")
     adir = os.path.join(root, "00_ANALISIS_GEMINI")
