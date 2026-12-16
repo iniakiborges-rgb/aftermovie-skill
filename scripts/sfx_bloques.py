@@ -10,8 +10,10 @@ Lee por API (solo lectura) V1 y A1 del timeline y arma los SFX de la bandeja "SF
   - Ambiente: público/crowd continuo y sutil en una pista dedicada (en loop si hace falta).
 Sincronía de pico: el pico de la envolvente (RMS 5 ms) de cada archivo cae EXACTO en el cuadro del evento (nunca el
 inicio del archivo). Cascada: cada SFX va entero (con su cola) en la primera pista libre; si se pisan, pista nueva.
-Ganancia: se mide A1 (ebur128 sobre el tramo exacto). Objetivo de cada SFX = LUFS de A1 + offset, con offset de -3 dB
-(tema dinámico, ≤-14 LUFS) a -7 dB (tema muy fuerte/limitado, ≥-9 LUFS); ambiente -12 dB más abajo que eso.
+Ganancia (estándar del editor, 2026-12-16): se mide A1 (ebur128 sobre el tramo exacto) y cada SFX queda con su nivel
+momentáneo máx (400 ms) a NIVELES[rol] dB de los LUFS de A1: whoosh -9 (capa coincidente -17), whoosh+hit -9, hit -14,
+sub-drop -7, riser de entrada -21, remate riser/cola -9 y hit -11.5, ambiente -23.5. Fades cortos horneados (FADES_F).
+Densidad: sin acentos tonales/campana, nunca 3 whooshes en ±5 cuadros, archivos de EVITAR fuera del pool.
 La API de Resolve NO acepta "Volume" en ítems de audio (probado 2026-12-16): se renderizan copias WAV con la ganancia
 aplicada y la cabeza recortada para que el pico caiga EXACTO en un cuadro, en <dir>/02_SFX_MEZCLA/, y se importan en un
 bin NUEVO "SFX mezcla (auto)" (nunca se tocan los bins del usuario).
@@ -31,6 +33,13 @@ CLASS = [("riser", r"riser|raiser|uplift|rise\b|build ?up|swell"), ("subdrop", r
          ("whoosh_hit", r"whoosh.{0,6}hit"), ("whoosh", r"whoosh|woosh|swoosh|swish|swipe"),
          ("tonal", r"tonal|accent|chord|acorde|stinger|shimmer|bell"), ("hit", r"hit|impact|thud|boom|punch|slam")]
 EXCL = r"flame|fire|gun|disparo|beat|theme|song|lucki|bossa|projector|burn sound|noise"
+# Estándar del editor (aprendido de su ajuste a mano en UOPA DIC, 2026-12-16). Niveles = nivel momentáneo máx (400 ms)
+# de cada SFX menos los LUFS integrados de A1. estilo.md › sfx.niveles_rel_A1 / fades_f / evitar los pisa.
+NIVELES = {"whoosh": -9.0, "whoosh_secundario": -17.0, "whoosh_hit": -9.0, "hit": -14.0, "subdrop": -7.0, "tonal": -14.0,
+           "riser_intro": -21.0, "remate_riser": -9.0, "remate_hit": -11.5, "remate_cola": -9.0, "ambiente": -23.5}
+FADES_F = {"whoosh": (6, 10), "whoosh_hit": (8, 14), "hit": (2, 8), "subdrop": (4, 8), "tonal": (2, 8), "riser": (7, 4),
+           "ambiente": (9, 18)}  # (fade-in, fade-out) en cuadros, horneados en la copia
+EVITAR = ["Paper Whoosh", "FM BELL"]
 MAXDUR = {"riser": 12, "subdrop": 8, "whoosh_hit": 5, "whoosh": 3, "tonal": 8, "hit": 7, "ambiente": 999}
 
 
@@ -162,6 +171,12 @@ def main():
     lib["hit"] = pref("hit", prefs.get("impact", ["Trailer Thud Hit"]))
     lib["riser"] = pref("riser", prefs.get("riser", []))
     lib["ambiente"] = pref("ambiente", prefs.get("ambience", ["Cheering Crowd"]))
+    niv = dict(NIVELES, **sfxp.get("niveles_rel_A1", {}))
+    fades = dict(FADES_F, **{k: tuple(v) for k, v in sfxp.get("fades_f", {}).items()})
+    evitar = [e.lower() for e in sfxp.get("evitar", EVITAR)]
+    for k in lib:
+        ok = [t for t in lib[k] if not any(e in t[0].lower() for e in evitar)]
+        lib[k] = ok or lib[k]
     rot = C.Counter()
     def pick(k, alt=()):
         for kk in (k,) + tuple(alt):
@@ -171,12 +186,15 @@ def main():
         return None
 
     plan = []  # (peak_frame, clase, evento)
-    flash_cycle = ["hit", "tonal", "hit", "subdrop"]
+    flash_cycle = sfxp.get("ciclo_flash", ["hit", "hit", "subdrop"])  # el editor sacó el acento tonal (campana)
     nf = 0
+    wh = []  # picos de whoosh ya puestos
     for f, t, d in sorted(ev):
-        if t in ("barrido", "zoom"): plan.append((f, pick("whoosh"), t))
-        elif t == "flash_barrido": plan.append((f, pick("whoosh_hit", ("hit",)), t))
-        elif t == "flash": plan.append((f, pick(flash_cycle[nf % 4], ("hit",)), t)); nf += 1
+        if t in ("barrido", "zoom"):
+            if sum(abs(f - w) <= 5 for w in wh) >= 2: continue  # nunca 3 whooshes en ±5 cuadros
+            plan.append((f, pick("whoosh"), t)); wh.append(f)
+        elif t == "flash_barrido": plan.append((f, pick("whoosh_hit", ("hit",)), t)); wh.append(f)
+        elif t == "flash": plan.append((f, pick(flash_cycle[nf % len(flash_cycle)], ("hit",)), t)); nf += 1
         elif t == "impacto": plan.append((f, pick("subdrop", ("hit",)) if not impacts.index(f) else pick("hit"), t))
         elif t == "riser_intro": plan.append((f, pick("riser"), t))
         elif t == "remate":
@@ -187,9 +205,14 @@ def main():
     cpath = os.path.join(adir, "sfx_picos.json")
     cache = json.load(open(cpath)) if os.path.exists(cpath) else {}
     I, LRA, TP = a1_loudness(song, a1.GetLeftOffset() / fps, (A1END - REC0) / fps)
-    off = float(np.interp(I, [-14, -9], [-3, -7]))
-    target = I + off
-    place = []
+    off = niv["whoosh"]; target = I + off
+    place = []; wpk = []
+    def rol(k, why, f):
+        if why == "riser_intro": return "riser_intro"
+        if why.startswith("remate"): return "remate_" + why.split()[1]
+        if k == "whoosh":  # capa coincidente (≤3 cuadros de otro whoosh): la segunda va ~8 dB abajo
+            r = "whoosh_secundario" if any(abs(f - w) <= 3 for w in wpk) else "whoosh"; wpk.append(f); return r
+        return k
     for f, (k, n, c), why in plan:
         an = analyze_sfx(c.GetClipProperty("File Path"), cache)
         pk = int(an["peak_s"] * fps); trim = an["peak_s"] - pk / fps  # recorte sub-cuadro: pico justo en un cuadro
@@ -197,19 +220,22 @@ def main():
         if rec < REC0: trim += (REC0 - rec) / fps; rec = REC0  # el riser no puede empezar antes del timeline
         L = math.ceil((an["dur_s"] - trim) * fps)
         place.append({"rec": rec, "end": rec + L, "s0": 0, "s1": L, "trim_s": round(trim, 4), "clase": k, "archivo": n,
-                      "evento": why, "pico_en": f, "gain_db": round(float(np.clip(target - an["mmax_db"], -30, 6)), 1),
+                      "evento": why, "pico_en": f, "rol": (r_ := rol(k, why, f)), "nivel_rel_A1": niv.get(r_, off),
+                      "gain_db": round(float(np.clip(I + niv.get(r_, off) - an["mmax_db"], -40, 6)), 1),
+                      "fade_f": list(fades.get(k, (0, 0))), "pk_f": f - rec,
                       "src": c.GetClipProperty("File Path")})
     amb = pick("ambiente")
     if amb:
         an = analyze_sfx(amb[2].GetClipProperty("File Path"), cache)
-        L = int(an["dur_s"] * fps); g = round(float(np.clip(target - 12 - an["mmax_db"], -40, 0)), 1)
+        L = int(an["dur_s"] * fps); g = round(float(np.clip(I + niv["ambiente"] - an["mmax_db"], -50, 0)), 1)
         asrc = amb[2].GetClipProperty("File Path")
         t = REC0; seg = []
         while t < VEND + int(fps):
             n_ = min(L, VEND + int(fps) - t)
             seg.append({"rec": t, "end": t + n_, "s0": 0, "s1": n_, "clase": "ambiente", "archivo": amb[1], "evento": "ambiente",
-                        "pico_en": None, "gain_db": g, "trim_s": 0.0, "src": asrc})
+                        "pico_en": None, "gain_db": g, "trim_s": 0.0, "src": asrc, "fade_f": [0, 0], "pk_f": 0})
             t += n_
+        seg[0]["fade_f"][0] = fades["ambiente"][0]; seg[-1]["fade_f"][1] = fades["ambiente"][1]
     json.dump(cache, open(cpath, "w"))
     lanes = []  # cascada
     for x in sorted(place, key=lambda x: x["rec"]):
@@ -217,7 +243,7 @@ def main():
             if end < x["rec"]: x["lane"] = i; lanes[i] = x["end"]; break  # 1 cuadro de margen
         else:
             x["lane"] = len(lanes); lanes.append(x["end"])
-    summ = {"A1_LUFS": I, "A1_LRA": LRA, "A1_peak_dBFS": TP, "offset_sfx_db": round(off, 1), "objetivo_sfx_dB": round(target, 1),
+    summ = {"A1_LUFS": I, "A1_LRA": LRA, "A1_peak_dBFS": TP, "niveles_rel_A1": niv, "objetivo_whoosh_dB": round(target, 1),
             "eventos": dict(C.Counter(e[1] for e in ev)), "sfx": len(place), "pistas_sfx": len(lanes),
             "por_clase": dict(C.Counter(x["clase"] for x in place)), "ambiente": amb[1] if amb else None,
             "ambiente_gain_db": seg[0]["gain_db"] if amb else None}
@@ -246,10 +272,16 @@ def main():
     allx = [(x, tracks[x["lane"]]) for x in place] + ([(x, tracks[-1]) for x in seg] if amb else [])
     for x, _ in allx:
         stem = re.sub(r"[^\w.-]+", "_", os.path.splitext(x["archivo"])[0])[:50]
-        x["baked"] = os.path.join(odir, f"{stem}_t{int(x['trim_s'] * 1e4)}_g{x['gain_db']:+.1f}dB.wav")
+        L_ = x["s1"] - x["s0"]
+        fi = min(x["fade_f"][0], max(x["pk_f"] - 2, 0), L_ // 2)  # el fade-in nunca alcanza el pico
+        fo = min(x["fade_f"][1], max(L_ - x["pk_f"] - 2, 0), L_ // 2)
+        x["baked"] = os.path.join(odir, f"{stem}_t{int(x['trim_s'] * 1e4)}_g{x['gain_db']:+.1f}dB_f{fi}-{fo}_L{L_}.wav")
+        af = f"volume={x['gain_db']}dB"
+        if fi: af += f",afade=t=in:st=0:d={fi / fps:.3f}"
+        if fo: af += f",afade=t=out:st={(L_ - fo) / fps:.3f}:d={fo / fps:.3f}"
         if not os.path.exists(x["baked"]):
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", x["src"], "-ss", f"{x['trim_s']:.4f}", "-af",
-                            f"volume={x['gain_db']}dB", "-ar", "48000", "-c:a", "pcm_s24le", x["baked"]], check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", x["src"], "-ss", f"{x['trim_s']:.4f}", "-t", f"{L_ / fps:.3f}",
+                            "-af", af, "-ar", "48000", "-c:a", "pcm_s24le", x["baked"]], check=True)
     root = mp.GetRootFolder(); names = {f.GetName() for f in root.GetSubFolderList()}
     bname = next(x for x in ["SFX mezcla (auto)"] + [f"SFX mezcla (auto) v{i}" for i in range(2, 50)] if x not in names)
     prevf = mp.GetCurrentFolder(); mp.SetCurrentFolder(mp.AddSubFolder(root, bname))

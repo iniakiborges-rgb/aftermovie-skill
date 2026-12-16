@@ -111,9 +111,26 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
 2. **Sincronía de pico:** el pico de la envolvente de cada archivo cae exacto en el cuadro del corte/barrido/flash
    (nunca el inicio del WAV).
 3. **Cascada:** SFX enteros, con su cola, en A2, A3, A4…; si se pisan, pista nueva. Nada se recorta.
-4. **Mezcla relativa a A1:** se miden LUFS/pico de A1; SFX entre −3 dB (tema dinámico) y −7 dB (tema muy fuerte o
-   limitado) respecto del tema; ambiente todavía más abajo (−12 dB respecto de los SFX). Como la API no permite volumen,
-   la ganancia va horneada en copias (bin nuevo "SFX mezcla (auto)").
+4. *(Superado el 2026-12-16 por el punto 5)* ~~SFX entre −3 y −7 dB respecto del tema; ambiente −12 dB bajo los SFX.~~
+5. **Niveles del editor — ESTÁNDAR DEFINITIVO (su ajuste a mano en UOPA DIC, 2026-12-16).** Nivel momentáneo máx
+   (400 ms) de cada SFX respecto de los LUFS integrados de A1 (medidos con ebur128):
+   | Rol | dB vs A1 | Fade in/out (cuadros) |
+   |---|---|---|
+   | Whoosh (barrido o zoom) | **−9** (rango que dejó −6…−14) | 6 / 10 |
+   | Whoosh en capa coincidente (≤3 cuadros de otro) | **−17** (~8 dB bajo el principal) | 6 / 10 |
+   | Whoosh + hit (barrido sobre flash) | **−9** | 8 / 14 |
+   | Hit (flash o impacto) | **−14** (rango −11…−17) | 2 / 8 |
+   | Sub-drop (flash o impacto) | **−7** | 4 / 8 |
+   | Riser de entrada | **−21** (apenas se siente) | 7 / 4 |
+   | Remate: riser · hit · cola | **−9 · −11,5 · −9** | 5–17 / 2–7 |
+   | Ambiente de público | **−23,5** | 9 / 18 |
+   Los fades van horneados en las copias (la API no los crea); el fade-in nunca llega al pico.
+6. **Densidad selectiva:** de 40 SFX propuestos quedaron 37 (~1 cada 1 s). Fuera los acentos tonales/campana
+   (FM Bell); fuera "Paper Whoosh" (archivo débil: de 3 quedó 1, a −18); nunca 3 whooshes en ±5 cuadros. Cuando
+   dos whooshes coinciden, el segundo va ~8 dB abajo. Tendencia A CONFIRMAR: whooshes más bajos (−3…−6 dB extra) en la
+   primera mitad y a nivel pleno en el tramo final.
+7. Sus ajustes de volumen vienen en pasos de −2,78 dB (0, −2,8, −5,6, −8,3, −11,1, −13,9): probablemente un atajo de
+   teclado. Los niveles de arriba ya los incluyen.
 
 ## SFX y mezcla
 - *(Superado el 2026-12-16 por "Diseño sonoro (SFX)": ahora sí van whooshes en los barridos aunque el corte sea rápido, el fade-out se reemplaza por el remate y los volúmenes son relativos a A1.)*
@@ -183,6 +200,13 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
   en flashes e impactos, risers de carga y remate final riser+hit+cola), pico del archivo exacto en el cuadro, cascada de
   pistas sin pisarse, ganancia −3…−7 dB relativa a los LUFS de A1 (UOPA: −10,4 LUFS → −5,9 dB), ambiente de público en
   pista dedicada. La API no acepta volumen en ítems de audio: ganancia horneada en copias. Script: `sfx_bloques.py`.
+
+- **2026-12-16 · UOPA DIC · ajuste a mano de los SFX (ESTÁNDAR DEFINITIVO):** leído por API + exportación DRT/FCPXML
+  (sin tocar nada). De 40 SFX sacó 3: la campana tonal del primer flash y 2 "Paper Whoosh" (en un barrido a 0,5 s de otro
+  y en un triple apilado). Bajó casi todo: whooshes −2,8 a −13,9 dB de clip (quedan ~−9…−11 dB vs A1), hits −8,3 (≈−14),
+  riser de entrada y ambiente −5,6 (≈−21 y −23,5); sub-drop del flash intacto (−5,8). Agregó fades cortos a casi
+  todos (whoosh ~6/10 cuadros, hits ~2/8, ambiente 9/18) y un fade-out de 21 cuadros en A1. Detalle:
+  `00_ANALISIS_GEMINI/aprendizaje_sfx_editor.json`. Reemplaza los offsets −3…−7 dB.
 
 ## Parámetros (los leen los scripts)
 ```json
@@ -457,10 +481,14 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
     "cascada": "cada SFX entero con su cola en la primera pista libre (1 cuadro de margen); si se pisan, pista nueva (A2, A3…); ambiente en la última",
     "mezcla": {
       "medicion": "ebur128 sobre el tramo exacto de A1",
-      "offset_db": "de -3 (A1 ≤ -14 LUFS, dinámico) a -7 (A1 ≥ -9 LUFS, limitado), lineal",
-      "objetivo": "nivel momentáneo máx (400 ms) de cada SFX = LUFS(A1) + offset",
-      "ambiente": "12 dB por debajo del objetivo de los SFX"
+      "objetivo": "nivel momentáneo máx (400 ms) de cada SFX = LUFS(A1) + niveles_rel_A1[rol] (estándar del editor 2026-12-16; reemplaza offset -3…-7)"
     },
+    "niveles_rel_A1": {"whoosh": -9.0, "whoosh_secundario": -17.0, "whoosh_hit": -9.0, "hit": -14.0, "subdrop": -7.0, "tonal": -14.0,
+                       "riser_intro": -21.0, "remate_riser": -9.0, "remate_hit": -11.5, "remate_cola": -9.0, "ambiente": -23.5},
+    "fades_f": {"whoosh": [6, 10], "whoosh_hit": [8, 14], "hit": [2, 8], "subdrop": [4, 8], "tonal": [2, 8], "riser": [7, 4], "ambiente": [9, 18]},
+    "ciclo_flash": ["hit", "hit", "subdrop"],
+    "evitar": ["Paper Whoosh", "FM BELL"],
+    "densidad": "sin acentos tonales; máx 2 whooshes en ±5 cuadros; capa coincidente (≤3 cuadros) a whoosh_secundario; ~1 SFX por segundo",
     "api": "Resolve NO acepta SetProperty('Volume') en ítems de audio: la ganancia se hornea en copias WAV (<dir>/02_SFX_MEZCLA) importadas en un bin nuevo 'SFX mezcla (auto)'",
     "biblioteca": "solo la bandeja SFX del proyecto (preferidos de estilo.md primero, rotando hasta 8 por clase); Earshot solo si falta una clase",
     "impactos_clave": 3

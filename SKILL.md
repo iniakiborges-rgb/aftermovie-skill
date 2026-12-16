@@ -75,7 +75,12 @@ cd ~/.claude/skills/aftermovie/scripts && PYTHONIOENCODING=utf-8 python3 sfx_blo
 ```
 Whoosh en barridos/zooms, hit/tonal/sub-drop en Brightness Flash e impactos clave, risers de carga, remate final
 riser+hit+cola, ambiente de público en pista propia; pico de cada archivo exacto en el cuadro; cascada A2, A3… sin pisarse;
-ganancia −3…−7 dB relativa a los LUFS de A1, horneada en copias (la API no deja poner volumen) en un bin nuevo.
+niveles del editor relativos a los LUFS de A1 (whoosh −9, capa coincidente −17, hit −14, sub-drop −7, riser de entrada
+−21, remate −9/−11,5, ambiente −23,5) y fades cortos, todo horneado en copias (la API no deja poner volumen) en un bin nuevo.
+Densidad selectiva: sin campanas/tonales, nunca 3 whooshes en ±5 cuadros, archivos de `sfx.evitar` fuera.
+Para aprender de un ajuste a mano de los SFX: leer las pistas por API y exportar el timeline a DRT (`tl.Export(...,
+EXPORT_DRT)`, solo lectura); el volumen de clip está en `EffectFiltersBA` (campo 0x5f, double LE; 0x61/0x62 = fade in/out en
+cuadros) — el FCPXML trae el mismo volumen en `adjust-volume`.
 Usa pistas de audio vacías y crea las que falten; nunca toca V1, A1 ni pistas con contenido. Reglas en estilo.md ›
 "Diseño sonoro (SFX)". Earshot solo si falta una clase de sonido en la bandeja.
 
