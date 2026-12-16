@@ -34,6 +34,26 @@ Si el evento tiene bandas y DJs, **esta estructura manda** sobre la de subida/hu
 - **Drop:** impacto + film burn grande + ráfaga de medias unidades. Después, las ráfagas y las tomas largas alternadas.
 - **Cierre con marca:** cartel o logo durante unas 3 unidades.
 
+## Perfil del editor — ESTÁNDAR DEFINITIVO (aprendido de su V1, UOPA DIC, 2026-12-16)
+Manda sobre "Montaje por bloques" donde se contradicen. Lo aplica `precorte_bloques.py` (lee `perfil_editor` de abajo).
+- **Ritmo picadito parejo:** tomas de mediana 0,6 s (p10 0,36 · p90 1,2), **casi igual en drop y en bajadas**
+  (drop 0,60 · bajada 0,68; correlación con la energía −0,07). El 88 % de los cortes cae a ≤2 cuadros de un transiente
+  real de A1. V termina **5 cuadros antes** que el tema.
+- **Bloques:** apertura lugar → público×2 → marca → artista×2 → bloque largo del **mismo DJ (4–6 tomas)** → público
+  (2–7, con 1–2 insertos de marca) → siguiente DJ … → cierre con **tramo largo de público (5–9)**. El 70 % de los cortes
+  queda en el mismo sujeto. Escala de plano libre: casi todo plano medio (34/51); no fuerza abierto→detalle.
+- **Barridos en ~46 % de los cortes:** la toma que sale termina con su último cuadro **en el pico** del barrido (mediana
+  −0,5 cuadros); la que entra arranca **1–2 cuadros después** de su pico. La dirección no se empareja (misma u opuesta).
+- **Eje:** sujeto centrado (50/51 tomas), sin saltos de lado.
+- **Tramo de cada toma:** zona media del clip (mediana 46 %), algo más nítido y con más movimiento del sujeto que el
+  promedio del clip (percentil ~0,6), sin evitar el movimiento de cámara; entra ~2 s después del In que sugiere Gemini.
+- **Selección:** Gemini ≥6 (mediana 7); público 27 · DJ 17 · marca 3 · artista 2 · lugar 1 · general 1; reusa 9 clips en
+  otro momento. Filtro de foco/figura-fondo más laxo (usó 5 tomas que el anterior descartaba).
+- **Transiciones (~24 % de los cortes):** Brightness Flash 2–6 cuadros (8), Fundido aditivo 4–6 cuadros (3), Zoom In 3
+  cuadros (1). La API no las crea: el script deja marcadores cian en esos cortes.
+- **Transformaciones:** toma de costado → RotationAngle −90 + zoom 0,62. Punch-in estático 1,14–1,66 en ~3 tomas
+  seguidas de público (el script lo aplica con SetProperty).
+
 ## Montaje por bloques (confirmado 2026-12-15 · manda sobre "Orden de planos" y la unidad de 0,6 s)
 Nada de collage aleatorio: se edita con criterio de realización. Lo implementa `scripts/precorte_bloques.py`.
 1. **Bloques narrativos de 3–4 cortes con escala de plano.** Micro-secuencias coherentes, nunca sujetos sueltos mezclados:
@@ -45,13 +65,13 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
    movimiento de salida de un plano empata con el de entrada del siguiente (misma dirección).
 3. **Ritmo picadito al beat.** Cortes de 0,4–1,1 s, con ráfagas más cortas (0,24–0,6 s) en el drop (y más largos en las bajadas, ver 6), sincronizados con los
    transientes **reales** del audio de A1 (no una grilla teórica).
-4. **Barridos quirúrgicos, no universales (refinado 2026-12-15):** solo cuando la toma que sale viene estable y en foco,
+4. *(Ajustado 2026-12-16: el editor usa barridos en ~46 % de los cortes, no 25 %.)* **Barridos quirúrgicos, no universales (refinado 2026-12-15):** solo cuando la toma que sale viene estable y en foco,
    como mucho ~25 % de los cortes, nunca dos seguidos ni en las bajadas. El corte cae **exacto en el pico del motion blur**
    (2–4 cuadros): la que sale muestra hasta el cuadro pico y la que entra arranca en su pico y se asienta enseguida.
    Nunca dejar el barrido entero al final del clip (parece un paneo largo).
 5. **Eje / 180°:** dentro de un bloque se mantiene el lado del sujeto en cuadro (izquierda/centro/derecha) y la dirección;
    nada de saltos de eje que delaten el corte.
-6. **Dinámica musical completa de A1:** envolvente de energía → subidas, drops y bajadas. Sube o rompe → cortes más
+6. *(Superado 2026-12-16 por el perfil del editor: en su V1 el ritmo es parejo, las bajadas no se alargan.)* **Dinámica musical completa de A1:** envolvente de energía → subidas, drops y bajadas. Sube o rompe → cortes más
    picaditos; baja o breakdown → planos más largos, estables y respirados (largo ideal ≈ 1,6 − 1,25·energía s).
 7. **Foco, luz y limpieza:** solo tomas en foco, bien iluminadas y con figura-fondo clara (fuera tumultos confusos). El
    In/Out va al tramo donde el sujeto está bien encuadrado/centrado y hace su movimiento más expresivo; sin partes muertas.
@@ -138,6 +158,12 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
 - **2026-12-15 (refinado, mismo día) · UOPA DIC:** barridos quirúrgicos (no en todos los cortes; corte en el pico del
   blur), continuidad de eje/lado en cuadro, dinámica musical completa (drop rápido, breakdown lento y respirado),
   filtro de foco/luz/figura-fondo e In/Out en el tramo más expresivo. Implementado en `precorte_bloques.py` (v2).
+
+- **2026-12-16 · UOPA DIC · perfil definitivo del editor (leído de su V1 por API, 51 tomas + 12 transiciones):**
+  ritmo parejo de ~0,6 s sin frenar en las bajadas (contradice la regla del 2026-12-15 de alargar en breakdowns: manda
+  la V1, por pedido explícito del editor), barridos en ~46 % de los cortes con corte en el pico, bloques largos de DJ
+  (4–6) y cierre con público, escala libre, filtro más laxo, transiciones Brightness Flash / Fundido aditivo, cola de 5
+  cuadros. Coincidencia de clips con mis pre-cortes: V3 52 %, V4 45 %. Detalle: `00_ANALISIS_GEMINI/aprendizaje_v1_editor.json`.
 
 ## Parámetros (los leen los scripts)
 ```json
@@ -359,6 +385,42 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
     "calidad": {
       "descartar": "clips blandos (nitidez p70 < p25 global), oscuros (<28), quemados (>225) o sin figura-fondo (nitidez del centro baja)",
       "in_out": "ventana deslizante al tramo más nítido, centrado y expresivo (movimiento del sujeto alto, de cámara bajo), cerca del tramo de Gemini"
+    },
+    "perfil_editor": {
+      "dur_p10": 0.36,
+      "dur_med": 0.6,
+      "dur_p90": 1.2,
+      "dur_ordenada": 0.77,
+      "dur_pendiente_energia": -0.11,
+      "whip_share": 0.46,
+      "whip_salida_offset_f": 0,
+      "whip_entrada_offset_f": 1,
+      "cola_audio_f": 5,
+      "apertura": [
+        "lugar",
+        "publico",
+        "publico",
+        "marca",
+        "artista",
+        "artista"
+      ],
+      "dj_run": [
+        4,
+        6
+      ],
+      "publico_run": [
+        2,
+        7
+      ],
+      "cierre_publico_min": 5,
+      "transicion_share": 0.24,
+      "punch_in_share": 0.06,
+      "punch_in_zoom": [
+        1.15,
+        1.45
+      ],
+      "rot_costado": -90.0,
+      "rot_zoom": 0.62
     }
   }
 }

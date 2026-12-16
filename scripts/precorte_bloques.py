@@ -23,7 +23,7 @@ Duración = exactamente la del clip de A1. AppendToTimeline usa endFrame EXCLUSI
 
   python3 precorte_bloques.py --dir "<carpeta>" [--timeline "Timeline 1"] [--min-score 6] [--track-name X] [--dry-run]
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, collections as C, json, os, re, subprocess, sys
 from datetime import datetime
 import numpy as np
 
@@ -33,7 +33,19 @@ SCALE = {"gran plano general": 0, "plano general": 0, "cenital/aereo": 0, "plano
 TL_FPS = 25.0
 W, H = 144, 256          # métricas de nitidez/encuadre
 FW, FH = 72, 128         # flujo óptico
-WHIP_MAX_SHARE = 0.25    # tope de cortes con barrido
+# Perfil del editor (estilo.md › parámetros › montaje_bloques.perfil_editor). Es el estándar definitivo desde 2026-12-16,
+# aprendido de su V1 de UOPA DIC; los valores de abajo son el respaldo si estilo.md no se puede leer.
+PERFIL = {"dur_p10": 0.36, "dur_med": 0.6, "dur_p90": 1.2, "dur_ordenada": 0.77, "dur_pendiente_energia": -0.11,
+          "whip_share": 0.46, "whip_salida_offset_f": 0, "whip_entrada_offset_f": 1, "cola_audio_f": 5,
+          "apertura": ["lugar", "publico", "publico", "marca", "artista", "artista"], "dj_run": [4, 6], "publico_run": [2, 7],
+          "cierre_publico_min": 5, "transicion_share": 0.24, "punch_in_share": 0.06, "punch_in_zoom": [1.15, 1.45],
+          "rot_costado": -90.0, "rot_zoom": 0.62}
+try:
+    _s = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "estilo.md"), encoding="utf-8").read()
+    PERFIL.update(json.loads(re.search(r"```json\n(.*?)\n```", _s, re.S).group(1))["montaje_bloques"].get("perfil_editor", {}))
+except Exception:
+    pass
+WHIP_MAX_SHARE = PERFIL["whip_share"]
 WHIP_BLUR_MAX = 4        # cuadros de blur permitidos antes del pico (barrido corto)
 
 
@@ -66,12 +78,13 @@ def section(e, slope):
 
 
 def cut_grid(onsets, total_s, energy, fps):
-    """Largo ideal según energía (1,6 - 1,25·e). Corte en el transiente más fuerte cerca del ideal."""
+    """Perfil del editor: picadito PAREJO (mediana 0,6 s, p10-p90 0,36-1,2 s), casi sin depender de la energía;
+    corte en el transiente real más fuerte cerca del largo ideal (88 % de sus cortes a <=2 cuadros de uno)."""
     cuts, t = [0.0], 0.0
+    lo, hi = PERFIL["dur_p10"], PERFIL["dur_p90"]
     while True:
-        e = energy(t + 0.3)
-        ideal = 1.6 - 1.25 * e
-        lo, hi = max(0.24, ideal * 0.6), ideal * 1.5
+        ideal = PERFIL["dur_ordenada"] + PERFIL["dur_pendiente_energia"] * energy(t + 0.3)
+        ideal = min(hi, max(lo, ideal * 0.85))  # su mediana (0,6) queda bajo su media (0,71): sesgo a corto
         if total_s - t <= hi + lo * 0.5:
             break
         cand = [(o, s) for o, s in onsets if t + lo <= o <= t + hi]
@@ -79,7 +92,6 @@ def cut_grid(onsets, total_s, energy, fps):
         cuts.append(o); t = o
     cuts.append(total_s)
     return cuts
-
 
 # ---------------------------------------------------------------- métricas visuales por cuadro
 def metrics(path, cache):
@@ -181,37 +193,44 @@ def by_scale(clips, n, reverse):
 
 
 def plan_blocks(n_shots, rows, drop_idx):
-    dj = dj_sets(rows)
-    pub = sorted([r for r in rows if r["categoria"] == "publico"], key=lambda r: (-r["score"], -r["energia"]))
-    ent = sorted([r for r in rows if r["rol_narrativo"] == "apertura" or r["categoria"] in ("lugar", "marca", "general")
-                  or (r["categoria"] == "publico" and SCALE.get(r["tipo_plano"], 1) == 0)],
-                 key=lambda r: (-(r["rol_narrativo"] == "apertura"), -r["score"]))
-    ent = sorted(ent[:3], key=lambda r: SCALE.get(r["tipo_plano"], 1))  # la entrada abre en plano abierto
-    blocks, k, pk, flip = [("entrada", ent)], 0, 0, False
-    used_pub = set(id(r) for r in ent[:3])
-    while sum(len(b[1]) for b in blocks) < n_shots:
-        if dj:
-            s = dj[k % len(dj)]; k += 1
-            # 3-4 planos con escala creciente (abierto→detalle) o decreciente, alternando por bloque
-            s = by_scale(s, 4 if len(s) >= 4 else 3, flip)
-            flip = not flip
-            blocks.append((f"DJ set {(k - 1) % len(dj) + 1}", s))
-        nb = 4 if sum(len(b[1]) for b in blocks) >= drop_idx else 3
-        pb = [r for r in pub if id(r) not in used_pub][:nb] or pub[pk:pk + nb]
-        pk += nb
-        used_pub.update(id(r) for r in pb)
-        if len(used_pub) >= len(pub):
-            used_pub = set()
-        blocks.append(("público", pb))
-    seq = [(name, r) for name, rs in blocks for r in rs][:n_shots]
-    # un bloque final de <3 tomas no es bloque: esas tomas pasan a público y extienden el bloque anterior
-    tail = len(seq) - next(i for i in range(len(seq) - 1, -1, -1) if i == 0 or seq[i - 1][0] != seq[-1][0])
-    if 0 < tail < 3 and len(seq) > tail:
-        pool = [r for r in pub if r not in [x for _, x in seq[-12:]]] or pub
-        name = seq[-tail - 1][0] if seq[-tail - 1][0] == "público" else "público"
-        seq = seq[:-tail] + [(name, r) for r in pool[:tail]]
-    return seq
+    """Perfil del editor: apertura lugar → público×2 → marca → artista×2 → bloque largo del mismo DJ (4-6) → público (2-7,
+    con 1-2 insertos de marca) → siguiente DJ … → cierre con un tramo largo de público. Escala libre (casi todo medio)."""
+    rng = np.random.default_rng(16)
+    by = lambda cat: sorted([r for r in rows if r["categoria"] == cat], key=lambda r: -r["score"])
+    pools = {c: by(c) for c in ("lugar", "publico", "marca", "artista", "general", "DJ")}
+    pos = C.Counter()
 
+    def take(cat, alt=("publico",)):
+        for c in (cat,) + tuple(alt):
+            pl = pools.get(c) or []
+            if pl:
+                r = pl[pos[c] % len(pl)]; pos[c] += 1
+                return r
+        return None
+
+    seq = []
+    for cat in PERFIL["apertura"]:
+        r = take(cat, ("general", "publico"))
+        if r: seq.append(("apertura", r))
+    dj = dj_sets(rows)
+    k, pub_blocks = 0, 0
+    while len(seq) < n_shots:
+        left = n_shots - len(seq)
+        if dj and left > PERFIL["cierre_publico_min"] + 2:
+            s = sorted(dj[k % len(dj)], key=lambda r: -r["score"])
+            n = int(rng.integers(PERFIL["dj_run"][0], PERFIL["dj_run"][1] + 1))
+            seq += [(f"DJ set {k % len(dj) + 1}", s[j % len(s)]) for j in range(min(n, left))]
+            k += 1
+        left = n_shots - len(seq)
+        if left <= 0: break
+        last = left <= PERFIL["publico_run"][1] + 2 or not dj
+        n = left if last else int(rng.integers(PERFIL["publico_run"][0], PERFIL["publico_run"][1] + 1))
+        blk = []
+        for j in range(n):
+            ins = n >= 4 and j == n // 2 and pools["marca"] and pub_blocks % 2 == 1
+            blk.append(("público", take("marca") if ins else take("publico")))
+        seq += blk; pub_blocks += 1
+    return [x for x in seq if x[1] is not None][:n_shots]
 
 # ---------------------------------------------------------------- calidad de clip y tramo expresivo
 class Q:
@@ -223,17 +242,20 @@ class Q:
         self.fg50 = float(np.percentile(allv("fg"), 50))
 
     def clip_ok(self, m):
+        """Más laxo que antes: el editor usó tomas que el filtro anterior descartaba (blandas o 'confusas')."""
         if not m["n"]:
             return False, "sin cuadros"
         sh, br, fg = np.percentile(m["sharp"], 70), np.median(m["bright"]), np.median(m["fg"])
-        if sh < self.sh25: return False, "fuera de foco/blanda"
-        if br < 28: return False, "muy oscura"
-        if br > 225: return False, "quemada"
-        if fg < self.fg50 * 0.55: return False, "confusa (sin figura-fondo)"
+        if sh < self.sh25 * 0.6: return False, "fuera de foco/blanda"
+        if br < 22: return False, "muy oscura"
+        if br > 232: return False, "quemada"
+        if fg < self.fg50 * 0.35: return False, "confusa (sin figura-fondo)"
         return True, ""
 
     def window(self, m, i0, i1, e, gem_in, prev_side):
-        """Puntaje del tramo [i0,i1): nitidez + centrado + expresividad del sujeto + estabilidad (más en bajadas)."""
+        """Perfil del editor: tramo algo más nítido y con más movimiento del sujeto que el promedio del clip (p~0,6),
+        sujeto centrado, zona media del clip (mediana 46 %), sin castigar fuerte el movimiento de cámara y apenas
+        atado al In de Gemini (él entra ~2 s después)."""
         sl = slice(i0, i1)
         sharp = min(1.2, float(np.mean(m["sharp"][sl])) / self.sh75)
         xc = float(np.mean(m["xc"][sl]))
@@ -241,19 +263,22 @@ class Q:
         expr = min(1.0, float(np.mean(m["subj"][sl])) / self.sb75)
         cam = min(1.0, float(np.mean(m["mag"][sl])) / 3)
         br = float(np.mean(m["bright"][sl]))
-        sc = 1.2 * sharp + 0.6 * cen + 0.7 * expr - (0.6 + 0.9 * (1 - e)) * cam
-        sc -= 0.6 if br < 35 or br > 220 else 0
-        sc -= 0.25 * min(1, abs(i0 / TL_FPS - gem_in) / 3)  # cerca del tramo que eligió Gemini
+        mid = 1 - min(1, abs((i0 + i1) / 2 / max(1, m["n"]) - 0.48) * 2.5)
+        sc = 1.0 * sharp + 0.6 * cen + 0.8 * expr - 0.3 * cam + 0.35 * mid
+        sc -= 0.5 if br < 30 or br > 225 else 0
+        sc -= 0.1 * min(1, abs(i0 / TL_FPS - (gem_in + 2.2)) / 5)
         if prev_side is not None and abs(prev_side) > 0.2 and abs(xc) > 0.2 and np.sign(prev_side) != np.sign(xc):
-            sc -= 0.5  # salto de eje: el sujeto cambia de lado
+            sc -= 0.5  # salto de eje
         return sc, xc
-
 
 # ---------------------------------------------------------------- tramos
 def choose_ranges(seq, lens_f, mets, q, energies):
+    """Barridos como el editor (~46 % de los cortes): la que sale termina con su último cuadro EN el pico del barrido;
+    la que entra arranca 1 cuadro después de su pico. La dirección no se empareja (él usa igual u opuesta)."""
     used, out = {}, []
-    prev_side, prev_blk, prev_whip_dir, whips_used, last_whip = None, None, None, 0, -9
+    prev_side, prev_blk, prev_whip, whips_used = None, None, False, 0
     max_whips = int(len(seq) * WHIP_MAX_SHARE)
+    so, eo = int(PERFIL["whip_salida_offset_f"]), int(PERFIL["whip_entrada_offset_f"])
 
     def free(rel, a, b):
         return all(b <= x or a >= y for x, y in used.get(rel, []))
@@ -262,49 +287,48 @@ def choose_ranges(seq, lens_f, mets, q, energies):
         m, e = mets[r["rel"]], energies[i]
         side = prev_side if blk == prev_blk else None
         n = m["n"]
-        best = None
-        # 1) entrada en barrido (solo si la anterior salió en barrido): arranca en el pico, se asienta en <=3 cuadros
-        if prev_whip_dir is not None:
-            for w in m["whips"]:
-                i0, i1 = w["f"], w["f"] + nf
-                if i1 <= n and w["blur_despues"] <= 3 and cos(prev_whip_dir, (w["dx"], w["dy"])) > 0.4 and free(r["rel"], i0, i1):
-                    sc, xc = q.window(m, i0 + 3, i1, e, r["in_s"], side) if i1 - i0 > 4 else q.window(m, i0, i1, e, r["in_s"], side)
-                    if not best or sc > best[0]:
-                        best = (sc + 0.2, i0, xc, "entra_en_pico_barrido", None)
-        # 2) tramo normal: ventana deslizante sobre todo el clip
         normal = None
         for i0 in range(0, max(1, n - nf + 1), 2):
             if free(r["rel"], i0, i0 + nf):
                 sc, xc = q.window(m, i0, i0 + nf, e, r["in_s"], side)
                 if not normal or sc > normal[0]:
-                    normal = (sc, i0, xc, "tramo_limpio", None)
-        if normal and (not best or normal[0] > best[0] + 0.15):
-            best = normal
-        # 3) salida en barrido: quirúrgico. Cuerpo estable y nítido, blur corto, corte en el pico, con cupo y sin repetir
-        if (prev_whip_dir is None and e >= 0.4 and whips_used < max_whips and i - last_whip > 1 and i < len(seq) - 1):
+                    normal = (sc, i0, xc, "tramo_expresivo", False)
+        best = normal
+        if prev_whip:  # entrada: 1 cuadro después del pico de un barrido propio
             for w in m["whips"]:
-                i1 = w["f"] + 1; i0 = i1 - nf
-                if i0 < 0 or w["blur_antes"] > WHIP_BLUR_MAX or not free(r["rel"], i0, i1):
+                i0 = w["f"] + eo; i1 = i0 + nf
+                if 0 <= i0 and i1 <= n and w["blur_despues"] <= 4 and free(r["rel"], i0, i1):
+                    sc, xc = q.window(m, i0, i1, e, r["in_s"], side)
+                    if not best or sc >= best[0] - 0.25:
+                        best = (sc, i0, xc, "entra_tras_pico_barrido", False); break
+        if whips_used < max_whips and i < len(seq) - 1:  # salida: último cuadro en el pico
+            for w in m["whips"]:
+                i1 = w["f"] + 1 + so; i0 = i1 - nf
+                if i0 < 0 or i1 > n or w["blur_antes"] > WHIP_BLUR_MAX or not free(r["rel"], i0, i1):
                     continue
-                body = slice(i0, max(i0 + 1, i1 - w["blur_antes"] - 1))
-                if float(np.mean(m["mag"][body])) > 1.0 or float(np.mean(m["sharp"][body])) < q.sh75 * 0.6:
-                    continue
-                sc, xc = q.window(m, i0, body.stop, e, r["in_s"], side)
-                if best and sc >= best[0] - 0.15:
-                    best = (sc, i0, xc, "sale_en_pico_barrido", (w["dx"], w["dy"]))
-        if best is None:  # sin tramo libre: el del principio
-            best = (0, 0, 0.0, "tramo_limpio", None)
-        _, i0, xc, kind, wdir = best
+                sc, xc = q.window(m, i0, i1, e, r["in_s"], side)
+                if best and sc >= best[0] - 0.25:
+                    kind = "entra_y_sale_en_barrido" if best[3].startswith("entra") and best[1] == i0 else "sale_en_pico_barrido"
+                    best = (sc, i0, xc, kind, True)
+        if best is None:
+            best = (0, 0, 0.0, "tramo_expresivo", False)
+        _, i0, xc, kind, wout = best
         used.setdefault(r["rel"], []).append((i0, i0 + nf))
-        if kind == "sale_en_pico_barrido":
-            whips_used += 1; last_whip = i
-        prev_whip_dir = wdir
-        prev_side, prev_blk = xc, blk
+        whips_used += wout
+        prev_whip, prev_side, prev_blk = wout, xc, blk
         out.append({"n": i + 1, "bloque": blk, "clip": r["rel"], "path": r["path"], "plano": r["tipo_plano"],
-                    "in_s": round(i0 / TL_FPS, 2), "frames": nf, "corte": kind, "energia": round(e, 2),
-                    "lado": "izq" if xc < -0.2 else "der" if xc > 0.2 else "centro", "src_fps": r["fps"]})
+                    "categoria": r["categoria"], "in_s": round(i0 / TL_FPS, 2), "frames": nf, "corte": kind,
+                    "energia": round(e, 2), "lado": "izq" if xc < -0.2 else "der" if xc > 0.2 else "centro",
+                    "src_fps": r["fps"], "rot": r["rotacion"]})
+    # transiciones del editor (la API no las crea → marcadores) y punch-ins estáticos en tramos de público
+    rng = np.random.default_rng(16)
+    for s in out[1:]:
+        if rng.random() < PERFIL["transicion_share"]:
+            s["transicion"] = "Brightness Flash" if rng.random() < 0.67 else "Fundido aditivo"
+    pub = [s for s in out if s["bloque"] == "público"]
+    for s in pub[len(pub) // 2: len(pub) // 2 + max(1, round(len(out) * PERFIL["punch_in_share"]))]:
+        s["zoom"] = round(float(rng.uniform(*PERFIL["punch_in_zoom"])), 2)
     return out
-
 
 # ---------------------------------------------------------------- main
 def main():
@@ -329,6 +353,7 @@ def main():
     REC0, TOTAL = a1[0].GetStart(), a1[0].GetDuration()
     song = a1[0].GetMediaPoolItem().GetClipProperty("File Path")
     onsets, tempo, energy = audio_a1(song, a1[0].GetLeftOffset() / fps, TOTAL / fps, fps)
+    TOTAL = TOTAL - int(PERFIL["cola_audio_f"])  # el editor termina V un poco antes que el tema (cola de audio)
     cuts = cut_grid(onsets, TOTAL / fps, energy, fps)
     fr = [round(c * fps) for c in cuts]
     lens_f = [b - a_ for a_, b in zip(fr, fr[1:])]
@@ -407,11 +432,21 @@ def main():
                       "trackIndex": vt, "recordFrame": rec, "mediaType": 1})
         rec += s["frames"]
     items = mp.AppendToTimeline(infos) or []
+    for it, s in zip(items, shots):  # tomas de costado y punch-ins estáticos (como el editor)
+        if s.get("rot") not in (None, "none"):
+            it.SetProperty("RotationAngle", PERFIL["rot_costado"]); it.SetProperty("ZoomX", PERFIL["rot_zoom"]); it.SetProperty("ZoomY", PERFIL["rot_zoom"])
+        elif s.get("zoom"):
+            it.SetProperty("ZoomX", s["zoom"]); it.SetProperty("ZoomY", s["zoom"])
+    for s in shots:  # transiciones que la API no puede crear → marcador cian en el corte
+        if s.get("transicion"):
+            tl.AddMarker(int(sum(x["frames"] for x in shots[:s["n"] - 1])), "Cyan", s["transicion"],
+                         "Transición del editor: Brightness Flash 2-6 cuadros / Fundido aditivo 4-6 cuadros", 1)
     v = tl.GetItemListInTrack("video", vt) or []
     summ.update(pista=f"V{vt}", insertados=len(items), inicio=v[0].GetStart() if v else None,
-                fin=v[-1].GetEnd() if v else None, fin_A1=REC0 + TOTAL,
+                fin=v[-1].GetEnd() if v else None, fin_A1=REC0 + TOTAL + int(PERFIL["cola_audio_f"]),
                 huecos=sum(1 for x, y in zip(v, v[1:]) if y.GetStart() != x.GetEnd()),
-                resto_intacto=[x for x in sig() if x[0] != "video" or x[1] != vt] == before)
+                resto_intacto=[x for x in sig() if x[0] != "video" or x[1] != vt] == before,
+                transiciones_marcadas=sum(1 for s in shots if s.get("transicion")), punch_ins=sum(1 for s in shots if s.get("zoom")))
     print(json.dumps(summ, ensure_ascii=False))
 
 

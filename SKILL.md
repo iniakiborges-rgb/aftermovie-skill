@@ -52,6 +52,10 @@ haya Resolve abierto), antes de cualquier otra cosa:
    para clasificar y elegir apertura/cierre (las hojas de contacto siguen siendo obligatorias).
 
 ## Pre-corte con criterio (bloques + barridos + transientes) — por defecto desde 2026-12-15
+**Estándar definitivo (2026-12-16): el perfil del editor** (estilo.md › "Perfil del editor" y `perfil_editor` en los
+parámetros), aprendido de su V1. Si hay contradicción con las reglas de abajo, manda el perfil. Para re-aprender de un
+nuevo corte a mano: leer el timeline por API (solo lectura), cruzarlo con `00_ANALISIS_GEMINI/` y las métricas de
+`motion/*_v2.json`, y actualizar `perfil_editor` (ver `aprendizaje_v1_editor.json` de UOPA DIC como modelo).
 Después de `curar_video_gemini.py`, el pre-corte en Resolve se arma con `precorte_bloques.py` (no con el EDL "collage"):
 ```
 cd ~/.claude/skills/aftermovie/scripts && PYTHONIOENCODING=utf-8 python3 precorte_bloques.py --dir "<carpeta>" \
