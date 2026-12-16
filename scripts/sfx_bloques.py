@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Diseño sonoro automático sobre el corte del editor (estilo.md › "Diseño sonoro (SFX)", 2026-12-16).
+
+Lee por API (solo lectura) V1 y A1 del timeline y arma los SFX de la bandeja "SFX" en pistas de audio debajo de A1:
+  - Whoosh: barridos entre planos (flujo óptico de 00_ANALISIS_GEMINI/motion/*_v2.json) y zooms (transición "Zoom In" o
+    cambio de zoom estático entre tomas). Si el barrido cae sobre un flash → un "whoosh + hit".
+  - Hit / tonal / sub-drop: transiciones Brightness Flash y los cortes de impacto clave (transientes más fuertes de A1).
+  - Riser: carga antes del primer golpe fuerte y otro que empuja el remate final.
+  - Remate final: riser + hit + cola (sub-drop o tonal) sobre el último corte de V1, en vez de un fade-out.
+  - Ambiente: público/crowd continuo y sutil en una pista dedicada (en loop si hace falta).
+Sincronía de pico: el pico de la envolvente (RMS 5 ms) de cada archivo cae EXACTO en el cuadro del evento (nunca el
+inicio del archivo). Cascada: cada SFX va entero (con su cola) en la primera pista libre; si se pisan, pista nueva.
+Ganancia: se mide A1 (ebur128 sobre el tramo exacto). Objetivo de cada SFX = LUFS de A1 + offset, con offset de -3 dB
+(tema dinámico, ≤-14 LUFS) a -7 dB (tema muy fuerte/limitado, ≥-9 LUFS); ambiente -12 dB más abajo que eso.
+La API de Resolve NO acepta "Volume" en ítems de audio (probado 2026-12-16): se renderizan copias WAV con la ganancia
+aplicada y la cabeza recortada para que el pico caiga EXACTO en un cuadro, en <dir>/02_SFX_MEZCLA/, y se importan en un
+bin NUEVO "SFX mezcla (auto)" (nunca se tocan los bins del usuario).
+Nunca toca V1, A1 ni pistas con contenido: usa pistas de audio vacías (A2 si está vacía) y crea las que falten.
+
+  python3 sfx_bloques.py --dir "<carpeta>" [--timeline "Timeline 1"] [--sfx-bin SFX] [--dry-run]
+"""
+import argparse, collections as C, json, math, os, re, subprocess, sys
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import precorte_bloques as pb  # métricas de movimiento, transientes, perfil
+
+TLF = 25.0
+CLASS = [("riser", r"riser|raiser|uplift|rise\b|build ?up|swell"), ("subdrop", r"sub ?drop|bass ?drop|downlift"),
+         ("ambiente", r"crowd|cheer|applau|aplaus|audience|p[uú]blico|room ?tone|party|fiesta"),
+         ("whoosh_hit", r"whoosh.{0,6}hit"), ("whoosh", r"whoosh|woosh|swoosh|swish|swipe"),
+         ("tonal", r"tonal|accent|chord|acorde|stinger|shimmer|bell"), ("hit", r"hit|impact|thud|boom|punch|slam")]
+EXCL = r"flame|fire|gun|disparo|beat|theme|song|lucki|bossa|projector|burn sound|noise"
+MAXDUR = {"riser": 12, "subdrop": 8, "whoosh_hit": 5, "whoosh": 3, "tonal": 8, "hit": 7, "ambiente": 999}
+
+
+def estilo_prefs():
+    try:
+        s = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "estilo.md"), encoding="utf-8").read()
+        j = json.loads(re.search(r"```json\n(.*?)\n```", s, re.S).group(1))
+        return j.get("preferred_resources", {}), j.get("sfx", {})
+    except Exception:
+        return {}, {}
+
+
+def tc_secs(tc):
+    p = [int(x) for x in re.split(r"[:;]", tc or "0:0:0:0")]
+    return p[0] * 3600 + p[1] * 60 + p[2] + p[3] / TLF
+
+
+def analyze_sfx(path, cache):
+    """Pico (s) de la envolvente RMS 5 ms, nivel momentáneo máx (dBFS, ventana 400 ms) y duración."""
+    if path in cache:
+        return cache[path]
+    import librosa
+    y, sr = librosa.load(path, sr=22050, mono=True)
+    hop = int(sr * 0.005)
+    rms = librosa.feature.rms(y=y, frame_length=hop * 2, hop_length=hop)[0]
+    w = max(1, int(0.4 / 0.005))
+    mm = np.sqrt(np.convolve(rms ** 2, np.ones(w) / w, mode="same"))
+    r = {"peak_s": round(float(np.argmax(rms)) * 0.005, 3), "dur_s": round(len(y) / sr, 3),
+         "mmax_db": round(float(20 * np.log10(mm.max() + 1e-9)), 2)}
+    cache[path] = r
+    return r
+
+
+def a1_loudness(path, start, dur):
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", path, "-af",
+                        "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+    I = re.findall(r"I:\s+(-?[\d.]+) LUFS", p); LRA = re.findall(r"LRA:\s+([\d.]+) LU", p); TP = re.findall(r"Peak:\s+(-?[\d.]+) dBFS", p)
+    return float(I[-1]), float(LRA[-1]) if LRA else None, float(TP[-1]) if TP else None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dir", required=True)
+    ap.add_argument("--timeline", default="Timeline 1")
+    ap.add_argument("--sfx-bin", default="SFX")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    prefs, sfxp = estilo_prefs()
+    adir = os.path.join(a.dir, "00_ANALISIS_GEMINI")
+
+    import DaVinciResolveScript as dvr
+    p = dvr.scriptapp("Resolve").GetProjectManager().GetCurrentProject(); mp = p.GetMediaPool()
+    tl = next(t for t in (p.GetTimelineByIndex(i) for i in range(1, p.GetTimelineCount() + 1)) if t.GetName() == a.timeline)
+    fps = float(tl.GetSetting("timelineFrameRate"))
+    a1 = tl.GetItemListInTrack("audio", 1)[0]
+    REC0, A1END = a1.GetStart(), a1.GetEnd()
+    song = a1.GetMediaPoolItem().GetClipProperty("File Path")
+    v1 = [x for x in tl.GetItemListInTrack("video", 1) if x.GetStart() < A1END]
+    shots = [x for x in v1 if x.GetMediaPoolItem()]
+    trans = [x for x in v1 if not x.GetMediaPoolItem()]
+    VEND = max(x.GetEnd() for x in shots)
+
+    # ---------------- eventos
+    ev = []  # (frame, tipo, detalle)
+    for t in trans:
+        n = t.GetName().lower(); c = (t.GetStart() + t.GetEnd()) // 2
+        if "flash" in n: ev.append((c, "flash", t.GetName()))
+        elif "zoom" in n: ev.append((c, "zoom", t.GetName()))
+    mdir = os.path.join(adir, "motion")
+    mets = {}
+    def met(it):
+        path = it.GetMediaPoolItem().GetClipProperty("File Path")
+        if path not in mets:
+            rel = os.path.relpath(path, a.dir)
+            mets[path] = pb.metrics(path, os.path.join(mdir, re.sub(r"[^\w.-]", "_", rel) + "_v2.json"))
+        return mets[path]
+    prev_zoom = None
+    for x, y in zip(shots, shots[1:]):
+        mx, my = met(x), met(y)
+        out_f = int(round(x.GetSourceStartFrame())) + x.GetDuration() - 1
+        in_f = int(round(y.GetSourceStartFrame()))
+        if any(abs(w["f"] - out_f) <= 4 for w in mx["whips"]) or any(abs(w["f"] - in_f) <= 4 for w in my["whips"]):
+            ev.append((y.GetStart(), "barrido", ""))
+    for x in shots:
+        z = x.GetProperty("ZoomX"); r = x.GetProperty("RotationAngle") or 0
+        if z and abs(r) < 1 and prev_zoom is not None and abs(z - prev_zoom) > 0.1 and z > 1.05:
+            ev.append((x.GetStart(), "zoom", f"zoom {z:.2f}"))
+        prev_zoom = z if abs(r) < 1 else prev_zoom
+    onsets, _, energy = pb.audio_a1(song, a1.GetLeftOffset() / fps, (A1END - REC0) / fps, fps)
+    cut_f = [x.GetStart() for x in shots[1:]]
+    strong = sorted(onsets, key=lambda o: -o[1])
+    impacts = []
+    for o, s in strong:
+        f = REC0 + round(o * fps)
+        c = min(cut_f, key=lambda k: abs(k - f))
+        if abs(c - f) <= 2 and all(abs(c - k) > 25 for k in impacts) and all(abs(c - e[0]) > 6 for e in ev if e[1] == "flash"):
+            impacts.append(c)
+        if len(impacts) >= int(sfxp.get("impactos_clave", 3)): break
+    ev += [(f, "impacto", "") for f in impacts]
+    # funde barrido+flash en el mismo corte → whoosh_hit
+    flashes = [e for e in ev if e[1] == "flash"]
+    merged = []
+    for e in ev:
+        if e[1] == "barrido" and any(abs(e[0] - f[0]) <= 3 for f in flashes):
+            continue
+        if e[1] == "flash" and any(abs(e[0] - b[0]) <= 3 for b in ev if b[1] == "barrido"):
+            e = (e[0], "flash_barrido", e[2])
+        merged.append(e)
+    ev = sorted(set(merged))
+    hits = sorted([e[0] for e in ev if e[1] in ("flash", "flash_barrido", "impacto")])
+    first_hit = next((h for h in hits if h - REC0 >= fps * 1.0), hits[0] if hits else REC0 + int(fps * 2))
+    last_cut = max([c for c in cut_f if VEND - c >= fps * 0.4] or [cut_f[-1]])
+    ev += [(first_hit, "riser_intro", ""), (last_cut, "remate", "")]
+
+    # ---------------- biblioteca
+    def walk(f):
+        for c in f.GetClipList() or []: yield c
+        for s in f.GetSubFolderList() or []: yield from walk(s)
+    sbin = next(f for f in mp.GetRootFolder().GetSubFolderList() if f.GetName().lower() == a.sfx_bin.lower())
+    lib = C.defaultdict(list)
+    for c in walk(sbin):
+        n = c.GetName(); nl = n.lower(); d = tc_secs(c.GetClipProperty("Duration"))
+        if re.search(EXCL, nl): continue
+        k = next((k for k, rx in CLASS if re.search(rx, nl)), None)
+        if k and d <= MAXDUR[k] and d > 0.2:
+            lib[k].append((n, c))
+    pref = lambda k, names: sorted(lib[k], key=lambda t: (not any(t[0].startswith(p_.split(" (")[0]) for p_ in names), t[0]))
+    lib["whoosh"] = pref("whoosh", prefs.get("whoosh", []))
+    lib["hit"] = pref("hit", prefs.get("impact", ["Trailer Thud Hit"]))
+    lib["riser"] = pref("riser", prefs.get("riser", []))
+    lib["ambiente"] = pref("ambiente", prefs.get("ambience", ["Cheering Crowd"]))
+    rot = C.Counter()
+    def pick(k, alt=()):
+        for kk in (k,) + tuple(alt):
+            if lib[kk]:
+                n, c = lib[kk][rot[kk] % min(len(lib[kk]), 8)]; rot[kk] += 1
+                return kk, n, c
+        return None
+
+    plan = []  # (peak_frame, clase, evento)
+    flash_cycle = ["hit", "tonal", "hit", "subdrop"]
+    nf = 0
+    for f, t, d in sorted(ev):
+        if t in ("barrido", "zoom"): plan.append((f, pick("whoosh"), t))
+        elif t == "flash_barrido": plan.append((f, pick("whoosh_hit", ("hit",)), t))
+        elif t == "flash": plan.append((f, pick(flash_cycle[nf % 4], ("hit",)), t)); nf += 1
+        elif t == "impacto": plan.append((f, pick("subdrop", ("hit",)) if not impacts.index(f) else pick("hit"), t))
+        elif t == "riser_intro": plan.append((f, pick("riser"), t))
+        elif t == "remate":
+            plan += [(f, pick("riser"), "remate riser"), (f, pick("hit"), "remate hit"), (f, pick("subdrop", ("tonal",)), "remate cola")]
+    plan = [x for x in plan if x[1]]
+
+    # ---------------- picos, nivel, colocación
+    cpath = os.path.join(adir, "sfx_picos.json")
+    cache = json.load(open(cpath)) if os.path.exists(cpath) else {}
+    I, LRA, TP = a1_loudness(song, a1.GetLeftOffset() / fps, (A1END - REC0) / fps)
+    off = float(np.interp(I, [-14, -9], [-3, -7]))
+    target = I + off
+    place = []
+    for f, (k, n, c), why in plan:
+        an = analyze_sfx(c.GetClipProperty("File Path"), cache)
+        pk = int(an["peak_s"] * fps); trim = an["peak_s"] - pk / fps  # recorte sub-cuadro: pico justo en un cuadro
+        rec = f - pk
+        if rec < REC0: trim += (REC0 - rec) / fps; rec = REC0  # el riser no puede empezar antes del timeline
+        L = math.ceil((an["dur_s"] - trim) * fps)
+        place.append({"rec": rec, "end": rec + L, "s0": 0, "s1": L, "trim_s": round(trim, 4), "clase": k, "archivo": n,
+                      "evento": why, "pico_en": f, "gain_db": round(float(np.clip(target - an["mmax_db"], -30, 6)), 1),
+                      "src": c.GetClipProperty("File Path")})
+    amb = pick("ambiente")
+    if amb:
+        an = analyze_sfx(amb[2].GetClipProperty("File Path"), cache)
+        L = int(an["dur_s"] * fps); g = round(float(np.clip(target - 12 - an["mmax_db"], -40, 0)), 1)
+        asrc = amb[2].GetClipProperty("File Path")
+        t = REC0; seg = []
+        while t < VEND + int(fps):
+            n_ = min(L, VEND + int(fps) - t)
+            seg.append({"rec": t, "end": t + n_, "s0": 0, "s1": n_, "clase": "ambiente", "archivo": amb[1], "evento": "ambiente",
+                        "pico_en": None, "gain_db": g, "trim_s": 0.0, "src": asrc})
+            t += n_
+    json.dump(cache, open(cpath, "w"))
+    lanes = []  # cascada
+    for x in sorted(place, key=lambda x: x["rec"]):
+        for i, end in enumerate(lanes):
+            if end < x["rec"]: x["lane"] = i; lanes[i] = x["end"]; break  # 1 cuadro de margen
+        else:
+            x["lane"] = len(lanes); lanes.append(x["end"])
+    summ = {"A1_LUFS": I, "A1_LRA": LRA, "A1_peak_dBFS": TP, "offset_sfx_db": round(off, 1), "objetivo_sfx_dB": round(target, 1),
+            "eventos": dict(C.Counter(e[1] for e in ev)), "sfx": len(place), "pistas_sfx": len(lanes),
+            "por_clase": dict(C.Counter(x["clase"] for x in place)), "ambiente": amb[1] if amb else None,
+            "ambiente_gain_db": seg[0]["gain_db"] if amb else None}
+    k, base = 1, os.path.join(adir, "sfx_plan")
+    path = base + ".json"
+    while os.path.exists(path): k += 1; path = f"{base}_v{k}.json"
+    json.dump({"resumen": summ, "sfx": place + (seg if amb else [])},
+              open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    summ["plan"] = path
+    if a.dry_run:
+        print(json.dumps(summ, ensure_ascii=False)); return
+
+    # ---------------- Resolve: pistas vacías existentes (A2…) y nuevas; nada con contenido se toca
+    sig = lambda: [(t, i, x.GetStart(), x.GetEnd(), x.GetLeftOffset()) for t in ("video", "audio")
+                   for i in range(1, tl.GetTrackCount(t) + 1) for x in (tl.GetItemListInTrack(t, i) or [])]
+    before = sig()
+    empty = [i for i in range(2, tl.GetTrackCount("audio") + 1) if not tl.GetItemListInTrack("audio", i)]
+    need = len(lanes) + (1 if amb else 0)
+    while len(empty) < need:
+        tl.AddTrack("audio", "stereo"); empty.append(tl.GetTrackCount("audio"))
+    tracks = empty[:need]
+    for i, t in enumerate(tracks[:len(lanes)]): tl.SetTrackName("audio", t, f"SFX {i + 1}")
+    if amb: tl.SetTrackName("audio", tracks[-1], "Ambiente público")
+    # ganancia y recorte de cabeza horneados en copias (la API no deja poner volumen)
+    odir = os.path.join(a.dir, "02_SFX_MEZCLA"); os.makedirs(odir, exist_ok=True)
+    allx = [(x, tracks[x["lane"]]) for x in place] + ([(x, tracks[-1]) for x in seg] if amb else [])
+    for x, _ in allx:
+        stem = re.sub(r"[^\w.-]+", "_", os.path.splitext(x["archivo"])[0])[:50]
+        x["baked"] = os.path.join(odir, f"{stem}_t{int(x['trim_s'] * 1e4)}_g{x['gain_db']:+.1f}dB.wav")
+        if not os.path.exists(x["baked"]):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", x["src"], "-ss", f"{x['trim_s']:.4f}", "-af",
+                            f"volume={x['gain_db']}dB", "-ar", "48000", "-c:a", "pcm_s24le", x["baked"]], check=True)
+    root = mp.GetRootFolder(); names = {f.GetName() for f in root.GetSubFolderList()}
+    bname = next(x for x in ["SFX mezcla (auto)"] + [f"SFX mezcla (auto) v{i}" for i in range(2, 50)] if x not in names)
+    prevf = mp.GetCurrentFolder(); mp.SetCurrentFolder(mp.AddSubFolder(root, bname))
+    imp = {os.path.realpath(c.GetClipProperty("File Path")): c for c in mp.ImportMedia(sorted({x["baked"] for x, _ in allx})) or []}
+    mp.SetCurrentFolder(prevf)
+    p.SetCurrentTimeline(tl)
+    infos = [{"mediaPoolItem": imp[os.path.realpath(x["baked"])], "startFrame": x["s0"], "endFrame": x["s1"], "trackIndex": t,
+              "recordFrame": x["rec"], "mediaType": 2} for x, t in allx]
+    items = mp.AppendToTimeline(infos) or []
+    off_sync = [abs(it.GetStart() - x["rec"]) for it, (x, _) in zip(items, allx)]
+    summ.update(insertados=len(items), de=len(allx), pistas=[f"A{t}" for t in tracks], bin_nuevo=bname, ganancia="horneada en copias WAV",
+                desfase_max_f=max(off_sync) if off_sync else None,
+                v_y_a1_intactos=[s for s in sig() if s[0] == "video" or s[1] not in tracks] == [s for s in before if s[0] == "video" or s[1] not in tracks])
+    print(json.dumps(summ, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

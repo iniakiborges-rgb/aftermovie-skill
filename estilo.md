@@ -102,7 +102,21 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
 - **Duración (corregido a mano):** destellos cortos de unos 0,45–0,6 s. El burn del drop dura unos 2 s.
 - Los leaks largos se recortan a 1–1,2 s y se elige la parte con más color.
 
+## Diseño sonoro (SFX) — estándar definitivo (2026-12-16) · manda sobre "SFX y mezcla"
+Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 por API, no los toca).
+1. **Mapeo por intención visual:** whooshes en barridos/whip pans y zooms (Zoom In o cambio de zoom estático); hits /
+   tonal accents / sub-drops en los Brightness Flash y en los cortes de impacto clave; barrido sobre flash → whoosh+hit;
+   risers para cargar antes del primer golpe fuerte y para empujar el remate; **remate final** = riser + hit + cola
+   corta sobre el último corte de V1 (en vez de fade-out); **ambiente de público** continuo y sutil en pista propia.
+2. **Sincronía de pico:** el pico de la envolvente de cada archivo cae exacto en el cuadro del corte/barrido/flash
+   (nunca el inicio del WAV).
+3. **Cascada:** SFX enteros, con su cola, en A2, A3, A4…; si se pisan, pista nueva. Nada se recorta.
+4. **Mezcla relativa a A1:** se miden LUFS/pico de A1; SFX entre −3 dB (tema dinámico) y −7 dB (tema muy fuerte o
+   limitado) respecto del tema; ambiente todavía más abajo (−12 dB respecto de los SFX). Como la API no permite volumen,
+   la ganancia va horneada en copias (bin nuevo "SFX mezcla (auto)").
+
 ## SFX y mezcla
+- *(Superado el 2026-12-16 por "Diseño sonoro (SFX)": ahora sí van whooshes en los barridos aunque el corte sea rápido, el fade-out se reemplaza por el remate y los volúmenes son relativos a A1.)*
 - Whooshes con el pico en los cortes que entran a las tomas largas y al cierre. En los cortes rápidos, no.
 - Riser que termina justo donde empieza el hueco. Impacto (thud) en el cuadro del drop.
 - **Ambiente:** nada de pads ni drones (el "TC - SERENE DRONE" se sacó a mano). **Sí** público: "Cheering Crowd Sound Effects"
@@ -164,6 +178,11 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
   la V1, por pedido explícito del editor), barridos en ~46 % de los cortes con corte en el pico, bloques largos de DJ
   (4–6) y cierre con público, escala libre, filtro más laxo, transiciones Brightness Flash / Fundido aditivo, cola de 5
   cuadros. Coincidencia de clips con mis pre-cortes: V3 52 %, V4 45 %. Detalle: `00_ANALISIS_GEMINI/aprendizaje_v1_editor.json`.
+
+- **2026-12-16 · UOPA DIC · diseño sonoro:** SFX por intención visual (whoosh en barridos/zooms, hit/tonal/sub-drop
+  en flashes e impactos, risers de carga y remate final riser+hit+cola), pico del archivo exacto en el cuadro, cascada de
+  pistas sin pisarse, ganancia −3…−7 dB relativa a los LUFS de A1 (UOPA: −10,4 LUFS → −5,9 dB), ambiente de público en
+  pista dedicada. La API no acepta volumen en ítems de audio: ganancia horneada en copias. Script: `sfx_bloques.py`.
 
 ## Parámetros (los leen los scripts)
 ```json
@@ -422,6 +441,29 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
       "rot_costado": -90.0,
       "rot_zoom": 0.62
     }
+  },
+  "sfx": {
+    "version": "2026-12-16",
+    "script": "scripts/sfx_bloques.py",
+    "mapeo": {
+      "whoosh": "barridos/whip pans entre planos (flujo óptico) y zooms (transición Zoom In o cambio de zoom estático)",
+      "whoosh_hit": "barrido que cae sobre un Brightness Flash",
+      "hit_tonal_subdrop": "Brightness Flash (ciclo hit → tonal → hit → sub-drop) y 3 cortes de impacto clave (transientes más fuertes de A1 que caen a ≤2 cuadros de un corte)",
+      "riser": "uno que termina en el primer golpe fuerte (≥1 s) y otro que empuja el remate",
+      "remate": "riser + hit + cola (sub-drop/tonal) con el pico en el último corte de V1 (≥0,4 s antes del final): nada de fade-out",
+      "ambiente": "crowd/público continuo y sutil en pista dedicada (loop) hasta 1 s después del final de V1"
+    },
+    "sincro": "pico de la envolvente RMS (5 ms) del archivo EXACTO en el cuadro del evento; nunca el inicio del archivo. Recorte sub-cuadro de la cabeza para que el pico caiga justo en un cuadro.",
+    "cascada": "cada SFX entero con su cola en la primera pista libre (1 cuadro de margen); si se pisan, pista nueva (A2, A3…); ambiente en la última",
+    "mezcla": {
+      "medicion": "ebur128 sobre el tramo exacto de A1",
+      "offset_db": "de -3 (A1 ≤ -14 LUFS, dinámico) a -7 (A1 ≥ -9 LUFS, limitado), lineal",
+      "objetivo": "nivel momentáneo máx (400 ms) de cada SFX = LUFS(A1) + offset",
+      "ambiente": "12 dB por debajo del objetivo de los SFX"
+    },
+    "api": "Resolve NO acepta SetProperty('Volume') en ítems de audio: la ganancia se hornea en copias WAV (<dir>/02_SFX_MEZCLA) importadas en un bin nuevo 'SFX mezcla (auto)'",
+    "biblioteca": "solo la bandeja SFX del proyecto (preferidos de estilo.md primero, rotando hasta 8 por clase); Earshot solo si falta una clase",
+    "impactos_clave": 3
   }
 }
 ```

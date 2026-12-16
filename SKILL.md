@@ -67,12 +67,24 @@ largo y respirado) sobre transientes reales; filtro de foco/luz/figura-fondo e I
 (métricas locales cacheadas en `00_ANALISIS_GEMINI/motion/*_v2.json`, sin llamar a Gemini); duración exacta de A1,
 siempre en una pista de video **nueva** (no toca pistas ni bins existentes). Reglas en estilo.md › "Montaje por bloques".
 
+## Diseño sonoro sobre el corte final (estándar 2026-12-16)
+Cuando el editor tiene su corte en V1 y el tema en A1, los SFX se arman con:
+```
+cd ~/.claude/skills/aftermovie/scripts && PYTHONIOENCODING=utf-8 python3 sfx_bloques.py --dir "<carpeta>" \
+    [--timeline "Timeline 1"] [--sfx-bin SFX] [--dry-run]
+```
+Whoosh en barridos/zooms, hit/tonal/sub-drop en Brightness Flash e impactos clave, risers de carga, remate final
+riser+hit+cola, ambiente de público en pista propia; pico de cada archivo exacto en el cuadro; cascada A2, A3… sin pisarse;
+ganancia −3…−7 dB relativa a los LUFS de A1, horneada en copias (la API no deja poner volumen) en un bin nuevo.
+Usa pistas de audio vacías y crea las que falten; nunca toca V1, A1 ni pistas con contenido. Reglas en estilo.md ›
+"Diseño sonoro (SFX)". Earshot solo si falta una clase de sonido en la bandeja.
+
 ## Reglas fijas
 - **No tocar nada existente** en el Media Pool ni en los timelines. Solo se crean bins y timelines nuevos; si el
   nombre existe, los scripts usan "v2", "v3"... No mover, renombrar ni borrar ítems del usuario.
 - Requisitos: Resolve Studio abierto con el proyecto, scripting externo en Local y
   `pip3 install --user librosa opencv-python-headless imageio-ffmpeg` (verificar con un import; instalar si falta).
-- La API **no** permite: volumen ni fundidos de audio, keyframes de zoom, transiciones ni efectos de Fusion.
+- La API **no** permite: volumen ni fundidos de audio (los SFX llevan la ganancia horneada en copias), keyframes de zoom, transiciones ni efectos de Fusion.
   Volúmenes → checklist al final; zooms animados → marcadores azules "zoom in" / "zoom out".
 
 ## 0. Preguntas (máximo 3, en una sola AskUserQuestion)
