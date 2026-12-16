@@ -6,7 +6,8 @@ Lee por API (solo lectura) V1 y A1 del timeline y arma los SFX de la bandeja "SF
     cambio de zoom estático entre tomas). Si el barrido cae sobre un flash → un "whoosh + hit".
   - Hit / tonal / sub-drop: transiciones Brightness Flash y los cortes de impacto clave (transientes más fuertes de A1).
   - Riser: carga antes del primer golpe fuerte y otro que empuja el remate final.
-  - Remate final: riser + hit + cola (sub-drop o tonal) sobre el último corte de V1, en vez de un fade-out.
+  - Remate final: riser + hit + cola (sub-drop o tonal) sobre el último corte de V1, más fade-out de 21 cuadros en A1 (a mano: la API no crea
+    fundidos y el script nunca toca A1; queda en "pendiente_a_mano" del resumen).
   - Ambiente: público/crowd continuo y sutil en una pista dedicada (en loop si hace falta).
 Sincronía de pico: el pico de la envolvente (RMS 5 ms) de cada archivo cae EXACTO en el cuadro del evento (nunca el
 inicio del archivo). Cascada: cada SFX va entero (con su cola) en la primera pista libre; si se pisan, pista nueva.
@@ -246,7 +247,8 @@ def main():
     summ = {"A1_LUFS": I, "A1_LRA": LRA, "A1_peak_dBFS": TP, "niveles_rel_A1": niv, "objetivo_whoosh_dB": round(target, 1),
             "eventos": dict(C.Counter(e[1] for e in ev)), "sfx": len(place), "pistas_sfx": len(lanes),
             "por_clase": dict(C.Counter(x["clase"] for x in place)), "ambiente": amb[1] if amb else None,
-            "ambiente_gain_db": seg[0]["gain_db"] if amb else None}
+            "ambiente_gain_db": seg[0]["gain_db"] if amb else None,
+            "pendiente_a_mano": f"fade-out de {int(sfxp.get('a1_fade_out_f', 21))} cuadros en A1 (estándar del editor)"}
     k, base = 1, os.path.join(adir, "sfx_plan")
     path = base + ".json"
     while os.path.exists(path): k += 1; path = f"{base}_v{k}.json"

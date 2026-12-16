@@ -107,7 +107,7 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
 1. **Mapeo por intención visual:** whooshes en barridos/whip pans y zooms (Zoom In o cambio de zoom estático); hits /
    tonal accents / sub-drops en los Brightness Flash y en los cortes de impacto clave; barrido sobre flash → whoosh+hit;
    risers para cargar antes del primer golpe fuerte y para empujar el remate; **remate final** = riser + hit + cola
-   corta sobre el último corte de V1 (en vez de fade-out); **ambiente de público** continuo y sutil en pista propia.
+   corta sobre el último corte de V1, **más un fade-out de 21 cuadros (0,84 s) en A1** al final del tema (confirmado 2026-12-16; se hace a mano, la API no crea fundidos); **ambiente de público** continuo y sutil en pista propia.
 2. **Sincronía de pico:** el pico de la envolvente de cada archivo cae exacto en el cuadro del corte/barrido/flash
    (nunca el inicio del WAV).
 3. **Cascada:** SFX enteros, con su cola, en A2, A3, A4…; si se pisan, pista nueva. Nada se recorta.
@@ -133,13 +133,13 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
    teclado. Los niveles de arriba ya los incluyen.
 
 ## SFX y mezcla
-- *(Superado el 2026-12-16 por "Diseño sonoro (SFX)": ahora sí van whooshes en los barridos aunque el corte sea rápido, el fade-out se reemplaza por el remate y los volúmenes son relativos a A1.)*
+- *(Superado el 2026-12-16 por "Diseño sonoro (SFX)": ahora sí van whooshes en los barridos aunque el corte sea rápido, el remate va junto con un fade-out de 21 cuadros en A1 y los volúmenes son relativos a A1.)*
 - Whooshes con el pico en los cortes que entran a las tomas largas y al cierre. En los cortes rápidos, no.
 - Riser que termina justo donde empieza el hueco. Impacto (thud) en el cuadro del drop.
 - **Ambiente:** nada de pads ni drones (el "TC - SERENE DRONE" se sacó a mano). **Sí** público: "Cheering Crowd Sound Effects"
   **bajito**, debajo del tema durante todo el aftermovie.
 - **Volúmenes (confirmados por el editor):** tema 0 dB · riser −5 dB · whooshes −8 dB · impacto 0 dB · público bajito (unos −18 dB, a ajustar a oído).
-- **Fundido:** fade out de 1 s al final (tema y ambiente). Se hace a mano; la API no permite fundidos.
+- **Fundido:** *(actualizado 2026-12-16)* fade-out de **21 cuadros** en A1 al final, junto con el remate; el ambiente lleva su propio fade-out de 18 cuadros, horneado. Se hace a mano; la API no permite fundidos.
 
 ## Aprendizajes (historial)
 - **2026-11-26 · UOPA Aftermovie v1:**
@@ -207,6 +207,7 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
   riser de entrada y ambiente −5,6 (≈−21 y −23,5); sub-drop del flash intacto (−5,8). Agregó fades cortos a casi
   todos (whoosh ~6/10 cuadros, hits ~2/8, ambiente 9/18) y un fade-out de 21 cuadros en A1. Detalle:
   `00_ANALISIS_GEMINI/aprendizaje_sfx_editor.json`. Reemplaza los offsets −3…−7 dB.
+  **Confirmado por el editor:** el fade-out de 21 cuadros en A1 es estándar y convive con el remate (no lo reemplaza).
 
 ## Parámetros (los leen los scripts)
 ```json
@@ -338,7 +339,7 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
     "Whooshes": "-8 dB",
     "Impacto": "0 dB",
     "Ambiente": "bajito, ~-18 dB (a oído)",
-    "Fundido": "fade out de 1 s al final (Tema y Ambiente)"
+    "Fundido": "fade-out de 21 cuadros en A1 al final, junto con el remate (2026-12-16); ambiente 18 cuadros horneado"
   },
   "resource_keywords": {
     "flash": "burn|leak|flash|chemistry|destello|light ?fx",
@@ -474,7 +475,8 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
       "whoosh_hit": "barrido que cae sobre un Brightness Flash",
       "hit_tonal_subdrop": "Brightness Flash (ciclo hit → tonal → hit → sub-drop) y 3 cortes de impacto clave (transientes más fuertes de A1 que caen a ≤2 cuadros de un corte)",
       "riser": "uno que termina en el primer golpe fuerte (≥1 s) y otro que empuja el remate",
-      "remate": "riser + hit + cola (sub-drop/tonal) con el pico en el último corte de V1 (≥0,4 s antes del final): nada de fade-out",
+      "remate": "riser + hit + cola (sub-drop/tonal) con el pico en el último corte de V1 (≥0,4 s antes del final), más fade-out de 21 cuadros en A1 (a mano; la API no crea fundidos)",
+    "a1_fade_out_f": 21,
       "ambiente": "crowd/público continuo y sutil en pista dedicada (loop) hasta 1 s después del final de V1"
     },
     "sincro": "pico de la envolvente RMS (5 ms) del archivo EXACTO en el cuadro del evento; nunca el inicio del archivo. Recorte sub-cuadro de la cabeza para que el pico caiga justo en un cuadro.",
