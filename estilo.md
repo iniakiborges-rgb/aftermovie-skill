@@ -209,6 +209,19 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
   `00_ANALISIS_GEMINI/aprendizaje_sfx_editor.json`. Reemplaza los offsets −3…−7 dB.
   **Confirmado por el editor:** el fade-out de 21 cuadros en A1 es estándar y convive con el remate (no lo reemplaza).
 
+- **2026-12-26 · NO FIESTA · pasada estricta pedida por el editor (V1 por bloques de audio fijos):**
+  - **Cero sobrantes de cámara:** usar SOLO la ventana donde la toma ya está quieta, en foco y limpia (nada del arranque de
+    grabación, búsqueda de encuadre/foco, reacomodo o tropiezo). Nada de estabilizador por software para salvar un tramo.
+    Único movimiento rápido permitido: whip pan intencional para enlazar. Implementado en `~/Movies/aftermovie_work/NO_FIESTA/nf_lib.py`
+    (15 cuadros de borde fuera, flujo medio <0,45 px y pico <1,1, sin jitter, nitidez ≥72 % del p80 del clip, sin estallidos de luz).
+  - **Cero "fiesta vacía":** fuera los generales desde arriba con el local pelado; priorizar planos cerrados/medios en la pista
+    (risas, gente bailando a full). El cierre va con planos cerrados y estéticos de gente celebrando, no un primer plano suelto.
+  - **Marca y texto:** el cartel LED y cualquier toma con el texto del evento necesitan aire para leerse (~1,2–1,6 s).
+    Un plano de merch/QR aparece UNA sola vez; después del QR, el plano de alguien llevándose los vasos de la barra.
+  - **DJ:** solo los planos más nítidos y bien iluminados (cerrados de cara/manos); fuera los generales lejanos de cabina.
+  - **Técnico:** clips horizontales (3840×2160) en timeline vertical quedan con el centro del cuadro: encuadrar cada uno con
+    `SetProperty("Pan", (0,5 − f)·2160)` (f = centro deseado en fracción del ancho; 1 unidad de Pan = 3,16 px de timeline, medido).
+
 ## Parámetros (los leen los scripts)
 ```json
 {
