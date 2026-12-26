@@ -230,6 +230,13 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
   mirada) → 3–4 de guitarra → resto, karaoke, piano. Ningún tramo de un archivo se repite (otro tramo horario sí).
   Material corto que solo existe movido (bol, photocall) se fuerza a 9–12 cuadros en su mejor instante, verificado a ojo.
 
+- **2026-12-26 · NO FIESTA · pasada quirúrgica final:** unidad de escena: el backstage va en **un solo bloque
+  continuo** (personas distintas del mismo espacio), nunca intercalado con fiesta ni un plano de backstage en medio del
+  baile (el hook-montaje es la única excepción). "Repetido" también es **visual**: dos tramos del mismo archivo a menos
+  de ~2 s, o el mismo encuadre/grupo/luz (mismo general de batería tres veces, el mismo vaso en mano dos veces) cuentan
+  como repetición → separación mínima de 2 s entre tramos de un archivo y escalas distintas. Banda: **cara visible
+  obligatoria** de cada integrante (descartar nucas, pelo tapando, solo manos).
+
 ## Parámetros (los leen los scripts)
 ```json
 {
