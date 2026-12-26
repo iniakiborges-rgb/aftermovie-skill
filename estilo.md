@@ -222,6 +222,14 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
   - **Técnico:** clips horizontales (3840×2160) en timeline vertical quedan con el centro del cuadro: encuadrar cada uno con
     `SetProperty("Pan", (0,5 − f)·2160)` (f = centro deseado en fracción del ancho; 1 unidad de Pan = 3,16 px de timeline, medido).
 
+- **2026-12-26 · NO FIESTA · ronda 3 (corrige parte de la pasada estricta):** timeline vertical → **solo clips
+  verticales**, ningún horizontal; **sin zoom ni Pan/reencuadre** (el editor hace los zooms a mano después). Después del
+  hook, ráfaga de energía en cortes de ~8–10 cuadros (sonrisas, baile). Cartel LED **corto** (~0,5 s), sin hoja de setlist.
+  Mini-escena de entrada: general de la puerta → gente entrando → detalle de 3–4 cuadros (control/QR) → bol de caramelos →
+  photocall con abanicos → QR una vez → barra → baile. Banda: general → 3–4 de batería → 3–4 de cantante (corte por
+  mirada) → 3–4 de guitarra → resto, karaoke, piano. Ningún tramo de un archivo se repite (otro tramo horario sí).
+  Material corto que solo existe movido (bol, photocall) se fuerza a 9–12 cuadros en su mejor instante, verificado a ojo.
+
 ## Parámetros (los leen los scripts)
 ```json
 {
