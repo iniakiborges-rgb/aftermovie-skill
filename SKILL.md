@@ -84,6 +84,18 @@ cuadros) — el FCPXML trae el mismo volumen en `adjust-volume`.
 Usa pistas de audio vacías y crea las que falten; nunca toca V1, A1 ni pistas con contenido. Reglas en estilo.md ›
 "Diseño sonoro (SFX)". Earshot solo si falta una clase de sonido en la bandeja.
 
+### Variante multibloque (música en varios bloques, A1 + A2) — NO FIESTA 2026-12-26
+Cuando la música está partida en bloques (p. ej. tema 1 en A1 → tema 2 en A2 → vuelve el tema 1 en A1), usar:
+```
+cd ~/.claude/skills/aftermovie/scripts && PYTHONIOENCODING=utf-8 PYTHONUTF8=1 python3 sfx_multibloque.py \
+    --dir "<carpeta de clips>" [--timeline "Timeline 1"] --sfx-bin "SONIDOS ORGANIZADOS" [--dry-run]
+```
+Misma mecánica y niveles que `sfx_bloques.py`, más: LUFS y onsets **por bloque** (cada SFX se nivela contra su bloque);
+**riser al inicio** desde el cuadro 0 que aterriza con un hit en el primer marcador de bloque; en cada **cambio de
+bloque** riser + whoosh + sub-drop en el corte; remate final riser + hit + cola en el último corte; **nada suena después
+del último cuadro de V1** (colas cortadas con fade ≥12 cuadros); ambiente de público hasta el final. No toca A1, A2 ni V1;
+pistas nuevas "SFX n" + "Ambiente público". Correr siempre primero con `--dry-run` y revisar el `sfx_plan_vN.json`.
+
 ## Reglas fijas
 - **No tocar nada existente** en el Media Pool ni en los timelines. Solo se crean bins y timelines nuevos; si el
   nombre existe, los scripts usan "v2", "v3"... No mover, renombrar ni borrar ítems del usuario.

@@ -103,7 +103,8 @@ Nada de collage aleatorio: se edita con criterio de realización. Lo implementa 
 - Los leaks largos se recortan a 1–1,2 s y se elige la parte con más color.
 
 ## Diseño sonoro (SFX) — estándar definitivo (2026-12-16) · manda sobre "SFX y mezcla"
-Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 por API, no los toca).
+Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 por API, no los toca); con la música en
+varios bloques (A1 + A2), `scripts/sfx_multibloque.py` (riser al inicio, golpe en cada cambio de bloque, nada sobre negro).
 1. **Mapeo por intención visual:** whooshes en barridos/whip pans y zooms (Zoom In o cambio de zoom estático); hits /
    tonal accents / sub-drops en los Brightness Flash y en los cortes de impacto clave; barrido sobre flash → whoosh+hit;
    risers para cargar antes del primer golpe fuerte y para empujar el remate; **remate final** = riser + hit + cola
@@ -236,6 +237,13 @@ Lo aplica `scripts/sfx_bloques.py` sobre el corte final del editor (lee V1/A1 po
   de ~2 s, o el mismo encuadre/grupo/luz (mismo general de batería tres veces, el mismo vaso en mano dos veces) cuentan
   como repetición → separación mínima de 2 s entre tramos de un archivo y escalas distintas. Banda: **cara visible
   obligatoria** de cada integrante (descartar nucas, pelo tapando, solo manos).
+- **2026-12-26 · NO FIESTA · diseño sonoro multibloque (pedido del editor: "guardá esta manera de componer"):** con la
+  música en 3 bloques (Salgo Pa' la Calle A1 → Charly A2 → Salgo A1) se aplicó la mecánica de UOPA con
+  `scripts/sfx_multibloque.py`: 39 SFX + ambiente "Cheering Crowd" en A3–A9. Agregados a la mecánica: **riser al
+  inicio** (cuadro 0 → hit en la entrada al B1), **riser + whoosh + sub-drop en cada cambio de canción**, niveles por
+  bloque (Charly −13,3 LUFS vs −8,4/−7,9 → SFX más suaves en la banda), **cierre con SFX** (riser + Boom + bass drop en el
+  último corte) y **ningún sonido sobre negro** (colas cortadas en el último cuadro con fade). A CONFIRMAR tras su
+  escucha: riser de entrada a −21 (quizá lo quiera más presente).
 
 ## Parámetros (los leen los scripts)
 ```json
